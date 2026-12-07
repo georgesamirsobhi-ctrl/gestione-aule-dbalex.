@@ -278,6 +278,21 @@ export function useAulaStudioPrenotazioniGiorno(
   return { prenotazioni, caricamento };
 }
 
+/**
+ * Tutte le prenotazioni di un'aula fino a oggi (una tantum, non in tempo reale): usato dalla sezione
+ * "Storico" del responsabile (giorni passati, ricerca studente, classifica assenze). Caricato solo
+ * quando si apre lo Storico, per non leggere tutto il database a ogni apertura della pagina.
+ */
+export async function caricaStoricoAulaStudio(db: Firestore, aulaId: string): Promise<PrenotazioneAulaStudio[]> {
+  // Solo il filtro per aula (come elencaGiorniConAppelloAulaStudio): un secondo filtro sulla data
+  // richiederebbe un indice composto su Firestore. Le date future si scartano qui.
+  const q = query(collection(db, COLLEZIONI_AULA_STUDIO.PRENOTAZIONI), where('aulaId', '==', aulaId));
+  const snap = await getDocs(q);
+  const d = new Date();
+  const oggi = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return snap.docs.map(docToPrenotazione).filter((p) => p.data <= oggi);
+}
+
 /** Elenco (una tantum, non in tempo reale) delle date che hanno almeno una prenotazione per una data aula — usato dallo "Storico appelli" del responsabile. */
 export async function elencaGiorniConAppelloAulaStudio(db: Firestore, aulaId: string): Promise<string[]> {
   const q = query(collection(db, COLLEZIONI_AULA_STUDIO.PRENOTAZIONI), where('aulaId', '==', aulaId));
