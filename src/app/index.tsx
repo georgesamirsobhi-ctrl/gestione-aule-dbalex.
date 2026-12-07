@@ -1932,6 +1932,19 @@ export default function App() {
   const [aulaStudioNumeroRegistroScelto, setAulaStudioNumeroRegistroScelto] = useState('');
   const [salvandoDatiAulaStudio, setSalvandoDatiAulaStudio] = useState(false);
 
+  // Calendario data di nascita (completamento profilo, app Android/iOS).
+  // CORRETTO: prima questa funzione era vuota e la data scelta andava persa.
+  const onChangeDateNascita = (event: any, selectedDate?: Date) => {
+    if (Platform.OS !== 'ios') setShowDatePickerNascita(false);
+    if (event?.type === 'dismissed' || !selectedDate) return;
+    setDataNascitaObj(selectedDate);
+    // Data locale (non toISOString, che in Egitto può spostare la data al giorno prima).
+    const aa = selectedDate.getFullYear();
+    const mm = String(selectedDate.getMonth() + 1).padStart(2, '0');
+    const gg = String(selectedDate.getDate()).padStart(2, '0');
+    setDataNascitaScelta(`${aa}-${mm}-${gg}`);
+  };
+
   // ---- STATI PER AGGIUNTA UTENTE CON PROFILO TEMPORANEO ----
   const [isTemporaneo, setIsTemporaneo] = useState(false);
   const [dataScadenzaUtente, setDataScadenzaUtente] = useState('');
@@ -8516,12 +8529,6 @@ const softShadow = (colors: any, opacity = 0.08, radius = 8, y = 2) => ({
 
 // --- Funzione per il date picker della data di nascita (profilo) ---
 // (questa funzione era già usata nella UI ma non ancora definita)
-const onChangeDateNascita = (event: any, selectedDate: any) => {
-  // Nota: questa funzione va definita all'interno del componente App,
-  // ma per completezza la mettiamo qui come riferimento.
-  // Nel codice reale è già stata dichiarata nella parte 2.
-};
-
 // --- Stili dinamici (tutti i fogli di stile dell'app) ---
 const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
   container: {
