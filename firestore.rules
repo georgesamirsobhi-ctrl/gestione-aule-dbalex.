@@ -104,17 +104,34 @@ service cloud.firestore {
 
     // Cosa può cambiare un utente sul PROPRIO documento: preferenze, token
     // notifiche, dati anagrafici, profilo Aula Studio... ma non privilegi.
-    // Unica modifica di ruolo consentita: la scelta Studente/Insegnante nella
-    // schermata "Completa profilo", partendo da un profilo non ancora completo.
+    // Unica modifica di ruolo consentita: la scelta "Studente" nella schermata
+    // "Completa profilo", partendo da un profilo non ancora completo.
+    // "Insegnante" NON si può scegliere da soli: si invia una richiesta
+    // (richiestaInsegnante = 'in attesa') che Segreteria/Direttore confermano.
     function aggiornamentoSeStessoConsentito() {
       let cambiati = campiCambiati();
-      return !cambiati.hasAny(['permessiSovrascritti', 'rolePersonalizzato', 'dataScadenza', 'creatoDaGestore'])
+      return !cambiati.hasAny(['permessiSovrascritti', 'rolePersonalizzato', 'dataScadenza', 'creatoDaGestore',
+                               'richiestaInsegnanteDecisaDa', 'richiestaInsegnanteDecisaIl'])
         && (!cambiati.hasAny(['bloccato']) || request.resource.data.bloccato == true)
+        && (!cambiati.hasAny(['richiestaInsegnante'])
+            || request.resource.data.richiestaInsegnante == null
+            || request.resource.data.richiestaInsegnante == 'in attesa')
         && (!cambiati.hasAny(['role']) || (
               resource.data.get('role', 'utente') in ['utente', 'studente', 'insegnante']
               && resource.data.get('profiloCompleto', false) != true
-              && request.resource.data.role in ['studente', 'insegnante']
+              && request.resource.data.role == 'studente'
             ));
+    }
+
+    // Conferma/rifiuto di una richiesta "sono un insegnante": Direttore e Segreterie
+    // (già coperti da staffUtenti) o chi ha il permesso speciale puoConfermareInsegnanti.
+    function decisioneRichiestaInsegnante() {
+      return ruoloOPermesso(['gestore', 'segreteria', 'segreteriaSBase'], 'puoConfermareInsegnanti')
+        && resource.data.get('richiestaInsegnante', null) == 'in attesa'
+        && resource.data.get('role', 'utente') == 'utente'
+        && campiCambiati().hasOnly(['role', 'richiestaInsegnante', 'profiloCompleto',
+                                    'richiestaInsegnanteDecisaDa', 'richiestaInsegnanteDecisaIl'])
+        && request.resource.data.get('role', 'utente') in ['utente', 'insegnante'];
     }
 
     match /users/{uid} {
@@ -133,7 +150,8 @@ service cloud.firestore {
       );
 
       allow update: if autenticato()
-        && (staffUtenti() || (request.auth.uid == uid && aggiornamentoSeStessoConsentito()))
+        && (staffUtenti() || decisioneRichiestaInsegnante()
+            || (request.auth.uid == uid && aggiornamentoSeStessoConsentito()))
         && (!campiCambiati().hasAny(['permessiSovrascritti']) || puoAssegnarePermessi());
 
       // L'eliminazione definitiva passa da api/delete-user.js (Admin SDK, non soggetto a queste regole).

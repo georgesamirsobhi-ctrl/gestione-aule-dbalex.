@@ -128,7 +128,8 @@ const CATEGORIE_NOTIFICHE = {
   INIZIO_LAVORO: 'inizio_lavoro',
   FINE_LAVORO: 'fine_lavoro',
   RICHIESTA_TURNO_AULA_STUDIO: 'richiesta_turno_aula_studio',
-  ESITO_TURNO_AULA_STUDIO: 'esito_turno_aula_studio'
+  ESITO_TURNO_AULA_STUDIO: 'esito_turno_aula_studio',
+  RICHIESTA_INSEGNANTE: 'richiesta_insegnante'
 };
 
 const ETICHETTE_CATEGORIE = {
@@ -139,7 +140,8 @@ const ETICHETTE_CATEGORIE = {
     [CATEGORIE_NOTIFICHE.INIZIO_LAVORO]: 'Inizio lavoro (presa in carico)',
     [CATEGORIE_NOTIFICHE.FINE_LAVORO]: 'Fine lavoro (segnalazione risolta)',
     [CATEGORIE_NOTIFICHE.RICHIESTA_TURNO_AULA_STUDIO]: 'Nuova richiesta di turno Aula Studio',
-    [CATEGORIE_NOTIFICHE.ESITO_TURNO_AULA_STUDIO]: 'Esito richiesta di turno Aula Studio'
+    [CATEGORIE_NOTIFICHE.ESITO_TURNO_AULA_STUDIO]: 'Esito richiesta di turno Aula Studio',
+    [CATEGORIE_NOTIFICHE.RICHIESTA_INSEGNANTE]: 'Nuova richiesta di conferma insegnante'
   },
   ar: {
     [CATEGORIE_NOTIFICHE.NUOVA_PRENOTAZIONE]: 'طلب حجز جديد',
@@ -148,7 +150,8 @@ const ETICHETTE_CATEGORIE = {
     [CATEGORIE_NOTIFICHE.INIZIO_LAVORO]: 'بدء العمل (استلام البلاغ)',
     [CATEGORIE_NOTIFICHE.FINE_LAVORO]: 'انتهاء العمل (تم حل البلاغ)',
     [CATEGORIE_NOTIFICHE.RICHIESTA_TURNO_AULA_STUDIO]: 'طلب مناوبة جديد في قاعة الدراسة',
-    [CATEGORIE_NOTIFICHE.ESITO_TURNO_AULA_STUDIO]: 'نتيجة طلب المناوبة في قاعة الدراسة'
+    [CATEGORIE_NOTIFICHE.ESITO_TURNO_AULA_STUDIO]: 'نتيجة طلب المناوبة في قاعة الدراسة',
+    [CATEGORIE_NOTIFICHE.RICHIESTA_INSEGNANTE]: 'طلب جديد لتأكيد معلم'
   }
 };
 
@@ -248,7 +251,13 @@ const puoModificareProfili = (ruolo) =>
 const puoGestireClassi = (ruolo) =>
   ruolo === 'gestore' || ruolo === 'economo' || ruolo === 'segreteria' || ruolo === 'segreteriaSBase';
 
-const puoCreareRuoliPersonalizzati = (ruolo) => 
+// Conferma (o rifiuta) chi, nella schermata "Completa profilo", dichiara di essere insegnante:
+// finché non è confermato resta "utente". Di default Direttore e Segreterie; assegnabile ad
+// altri dalla tabella permessi (Impostazioni Avanzate).
+const puoConfermareInsegnanti = (ruolo) =>
+  ruolo === 'gestore' || ruolo === 'segreteria' || ruolo === 'segreteriaSBase';
+
+const puoCreareRuoliPersonalizzati = (ruolo) =>
   ruolo === 'gestore' || ruolo === 'economo' || RUOLI_TIPO_SEGRETERIA.includes(ruolo);
 
 const puoAssegnarePermessiRuoliPersonalizzati = (ruolo) =>
@@ -273,6 +282,7 @@ const RIGHE_TABELLA_PERMESSI = [
   { categoriaKey: 'sezManutenzione', permessoKey: 'puoGestireManutenzione', label: 'Gestire segnalazioni (stati, diario)', labelAr: 'إدارة البلاغات (الحالات، السجل اليومي)', defaultFn: puoGestireManutenzione },
   { categoriaKey: 'sezUtentiDomini', permessoKey: 'puoGestireUtenti', label: 'Gestire utenti (aggiungere, modificare ruoli, eliminare)', labelAr: 'إدارة المستخدمين (إضافة، تعديل الأدوار، حذف)', defaultFn: puoGestireUtenti },
   { categoriaKey: 'sezUtentiDomini', permessoKey: 'puoGestireDominiEmail', label: 'Gestire domini email consentiti', labelAr: 'إدارة نطاقات البريد الإلكتروني المسموح بها', defaultFn: puoGestireDominiEmail },
+  { categoriaKey: 'sezUtentiDomini', permessoKey: 'puoConfermareInsegnanti', label: 'Confermare o rifiutare le richieste di chi si registra come insegnante', labelAr: 'تأكيد أو رفض طلبات من يسجّل كمعلم', defaultFn: puoConfermareInsegnanti },
   { categoriaKey: 'sezBlocchi', permessoKey: 'puoGestireBlocchi', label: 'Bloccare/sbloccare utenti', labelAr: 'حظر/إلغاء حظر المستخدمين', defaultFn: puoGestireUtenti },
   { categoriaKey: 'sezReset', permessoKey: 'puoResettareDati', label: 'Eseguire reset dei dati (prenotazioni, manutenzione)', labelAr: 'إعادة تعيين البيانات (الحجوزات، الصيانة)', defaultFn: puoResettareDati },
   { categoriaKey: 'sezEsportazione', permessoKey: 'puoEsportareUtentiPrenotazioni', label: 'Esportare utenti e prenotazioni', labelAr: 'تصدير المستخدمين والحجوزات', defaultFn: puoEsportareUtentiPrenotazioni },
@@ -1625,6 +1635,12 @@ const getCategorieVisibili = (ruolo, lang) => {
       label: ETICHETTE_CATEGORIE[lang]?.[CATEGORIE_NOTIFICHE.RICHIESTA_TURNO_AULA_STUDIO] || 'Nuova richiesta di turno Aula Studio'
     });
   }
+  if (puoConfermareInsegnanti(ruolo)) {
+    visibili.push({
+      key: CATEGORIE_NOTIFICHE.RICHIESTA_INSEGNANTE,
+      label: ETICHETTE_CATEGORIE[lang]?.[CATEGORIE_NOTIFICHE.RICHIESTA_INSEGNANTE] || 'Nuova richiesta di conferma insegnante'
+    });
+  }
   if (ruolo === 'insegnante') {
     visibili.push({
       key: CATEGORIE_NOTIFICHE.ESITO_TURNO_AULA_STUDIO,
@@ -2407,14 +2423,44 @@ export default function App() {
         return;
       }
     }
+    if (salvandoDatiAulaStudio) return;
+    // Chi dichiara di essere insegnante NON diventa insegnante da solo (un insegnante fa
+    // l'appello e dà i pallini): resta "utente" con una richiesta in attesa, che la
+    // Segreteria o il Direttore confermano da Impostazioni → Richieste insegnanti.
+    if (tipoUtenteScelto === 'insegnante') {
+      setSalvandoDatiAulaStudio(true);
+      try {
+        await updateDoc(doc(db, 'users', user.uid), {
+          annoScolastico: null,
+          classe: null,
+          dataNascita: dataNascitaScelta,
+          richiestaInsegnante: 'in attesa',
+          richiestaInsegnanteIl: new Date().toISOString(),
+          profiloCompleto: true
+        });
+        await avvisaChiConfermaInsegnanti();
+        setProfiloDaCompletare(false);
+        caricaDatiGenerali();
+        mostraAlert('', lang === 'ar'
+          ? 'تم إرسال طلبك. ستقوم السكرتارية أو المدير بتأكيد أنك معلم، وبعدها ستظهر لك وظائف المعلمين.'
+          : 'Richiesta inviata. La Segreteria o il Direttore confermeranno che sei un insegnante: dopo la conferma vedrai le funzioni degli insegnanti.');
+      } catch (e) {
+        mostraAlert(t('errore', lang), e.message);
+      } finally {
+        setSalvandoDatiAulaStudio(false);
+      }
+      return;
+    }
+    setSalvandoDatiAulaStudio(true);
     try {
       await updateDoc(doc(db, 'users', user.uid), {
-        // Il Ruolo è l'unica fonte di verità: assegniamo direttamente 'studente' o 'insegnante'.
-        // Non ci sono controindicazioni di sicurezza: questi ruoli non hanno permessi speciali.
+        // Il Ruolo è l'unica fonte di verità. Da qui si può diventare solo 'studente'
+        // (gli insegnanti passano dalla conferma, vedi sopra).
         role: tipoUtenteScelto,
         annoScolastico: tipoUtenteScelto === 'studente' ? annoScolasticoScelto : null,
         dataNascita: dataNascitaScelta,
         classe: tipoUtenteScelto === 'studente' ? classeScelta : null,
+        richiestaInsegnante: null,
         profiloCompleto: true
       });
       if (tipoUtenteScelto === 'studente') {
@@ -2432,6 +2478,55 @@ export default function App() {
       setProfiloDaCompletare(false);
       caricaDatiGenerali();
       mostraAlert('', t('profiloCompletato', lang) || 'Profilo completato con successo!');
+    } catch (e) {
+      mostraAlert(t('errore', lang), e.message);
+    } finally {
+      setSalvandoDatiAulaStudio(false);
+    }
+  };
+
+  // ---- RICHIESTE "SONO UN INSEGNANTE" ----
+  // Avvisa (notifica in app + push) chi può confermare gli insegnanti. Legge gli utenti
+  // direttamente: durante "Completa profilo" la lista utenti può non essere ancora caricata.
+  const avvisaChiConfermaInsegnanti = async () => {
+    try {
+      const snap = await getDocs(collection(db, 'users'));
+      const destinatari = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as any) }))
+        .filter((u) => !u.bloccato && haPermesso(u, 'puoConfermareInsegnanti', puoConfermareInsegnanti));
+      const titolo = 'Nuova richiesta insegnante / طلب معلم جديد';
+      const corpo = `${userName || user?.email} (${user?.email}) chiede di essere confermato come insegnante. Impostazioni → Richieste insegnanti.`;
+      await Promise.all(destinatari.map(async (u) => {
+        if ((u.notifichePrefs || {})[CATEGORIE_NOTIFICHE.RICHIESTA_INSEGNANTE] === false) return;
+        await creaNotificaInApp(u.id, titolo, corpo, { richiestaInsegnanteUid: user.uid });
+        if (u.pushToken) await inviaNotificaPush(u.pushToken, titolo, corpo, { richiestaInsegnanteUid: user.uid });
+      }));
+    } catch (e) {
+      console.warn('Avviso richiesta insegnante non inviato:', e);
+    }
+  };
+
+  const decidiRichiestaInsegnante = async (utente, conferma: boolean) => {
+    try {
+      await updateDoc(doc(db, 'users', utente.id), conferma
+        ? { role: 'insegnante', richiestaInsegnante: 'confermata', richiestaInsegnanteDecisaDa: userName || user?.email, richiestaInsegnanteDecisaIl: new Date().toISOString() }
+        // Rifiuto: torna alla schermata "Completa profilo" al prossimo accesso (potrà scegliere Studente).
+        : { richiestaInsegnante: 'rifiutata', profiloCompleto: false, richiestaInsegnanteDecisaDa: userName || user?.email, richiestaInsegnanteDecisaIl: new Date().toISOString() });
+      await registraAttivita(TIPI_REGISTRO.MODIFICA_RUOLO_UTENTE,
+        conferma ? `${utente.nome || utente.email} confermato come insegnante` : `Richiesta insegnante di ${utente.nome || utente.email} rifiutata`);
+      try {
+        await creaNotificaInApp(utente.id,
+          conferma ? 'Sei stato confermato come insegnante / تم تأكيدك كمعلم' : 'Richiesta insegnante rifiutata / تم رفض طلب المعلم',
+          conferma
+            ? 'Ora vedi le funzioni degli insegnanti (es. turni in Aula Studio). / يمكنك الآن استخدام وظائف المعلمين.'
+            : 'Al prossimo accesso completa di nuovo il profilo. / عند الدخول القادم أكمل ملفك الشخصي من جديد.',
+          {});
+        if (utente.pushToken) {
+          await inviaNotificaPush(utente.pushToken,
+            conferma ? 'Sei stato confermato come insegnante' : 'Richiesta insegnante rifiutata', '', {});
+        }
+      } catch (e) {}
+      caricaDatiGenerali();
     } catch (e) {
       mostraAlert(t('errore', lang), e.message);
     }
@@ -4299,6 +4394,8 @@ export default function App() {
   const canCreareRuoliPersonalizzati = haPermesso(currentUserData, 'puoCreareRuoliPersonalizzati', puoCreareRuoliPersonalizzati);
   const canAssegnarePermessiRuoliPersonalizzati = haPermesso(currentUserData, 'puoAssegnarePermessiRuoliPersonalizzati', puoAssegnarePermessiRuoliPersonalizzati);
   const canGestireAulaStudio = haPermesso(currentUserData, 'puoGestireAulaStudio', puoGestireAulaStudio);
+  const canConfermareInsegnanti = haPermesso(currentUserData, 'puoConfermareInsegnanti', puoConfermareInsegnanti);
+  const richiesteInsegnanteInAttesa = utentiLista.filter((u) => u.richiestaInsegnante === 'in attesa' && (u.role || 'utente') === 'utente');
   const canGestireManuali = haPermesso(currentUserData, 'puoGestireManuali', puoGestireManuali) && Platform.OS === 'web';
   const canVedereManualiAmministrativi = haPermesso(currentUserData, 'puoVedereManualiAmministrativi', puoVedereManualiAmministrativi);
   // Controlla, alla prima apertura della schermata Impostazioni → Manuali, se esiste già
@@ -4633,6 +4730,14 @@ export default function App() {
                   <Text style={[styles.fasciaText, tipoUtenteScelto === 'insegnante' && styles.fasciaTextSelected]}>{t('insegnante', lang)}</Text>
                 </TouchableOpacity>
               </View>
+            )}
+
+            {!soloDatiAulaStudio && tipoUtenteScelto === 'insegnante' && (
+              <Text style={[styles.infoTextSmall, { marginBottom: 12 }]}>
+                {lang === 'ar'
+                  ? 'ستقوم السكرتارية أو المدير بتأكيد أنك معلم. حتى ذلك الحين ستدخل التطبيق كمستخدم.'
+                  : 'La Segreteria o il Direttore dovranno confermare che sei un insegnante. Fino ad allora entrerai nell\'app come utente.'}
+              </Text>
             )}
 
             {!soloDatiAulaStudio && tipoUtenteScelto === 'studente' && (
@@ -4994,6 +5099,15 @@ export default function App() {
         {/* ------ VISTA HOME (sezioni) ------ */}
         {vistaAttiva === 'home' && !sezioneSelezionata && (
           <ScrollView contentContainerStyle={styles.bodyContent}>
+            {userRole === 'utente' && currentUserData?.richiestaInsegnante === 'in attesa' && (
+              <View style={[styles.aulaCard, { borderColor: colors.warning, borderWidth: 1 }]}>
+                <Text style={[styles.infoText, { flex: 1 }]}>
+                  ⏳ {lang === 'ar'
+                    ? 'طلبك كمعلم بانتظار تأكيد السكرتارية أو المدير.'
+                    : 'La tua richiesta come insegnante è in attesa di conferma della Segreteria o del Direttore.'}
+                </Text>
+              </View>
+            )}
             <View style={styles.cardGrid}>
               {sezioniLista.map((sez) => {
                 const isAulaStudio = sez.speciale === 'aulaStudio';
@@ -5955,7 +6069,7 @@ export default function App() {
                   </View>
 
                   {/* Gruppo: Utenti e permessi */}
-                  {(canGestireUtenti || canGestireDominiEmail || userRole === 'gestore') && (
+                  {(canGestireUtenti || canGestireDominiEmail || canConfermareInsegnanti || userRole === 'gestore') && (
                     <View style={styles.settingsMenuGroup}>
                       <TouchableOpacity style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('utenti')}>
                         <Text style={styles.settingsMenuGroupTitolo}>{t('settingsGruppoUtenti', lang)}</Text>
@@ -5968,6 +6082,19 @@ export default function App() {
                               <View style={styles.settingsMenuItemLeft}>
                                 <Text style={styles.settingsMenuItemIcon}>👥</Text>
                                 <Text style={styles.settingsMenuItemLabel}>{t('listaAggiuntaUtenti', lang)}</Text>
+                              </View>
+                              <Text style={styles.settingsMenuItemChevron}>{isRTL ? '‹' : '›'}</Text>
+                            </TouchableOpacity>
+                          )}
+
+                          {canConfermareInsegnanti && (
+                            <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('richiesteInsegnanti')}>
+                              <View style={styles.settingsMenuItemLeft}>
+                                <Text style={styles.settingsMenuItemIcon}>🧑‍🏫</Text>
+                                <Text style={styles.settingsMenuItemLabel}>
+                                  {lang === 'ar' ? 'طلبات المعلمين' : 'Richieste insegnanti'}
+                                  {richiesteInsegnanteInAttesa.length > 0 ? ` (${numArabo(String(richiesteInsegnanteInAttesa.length), lang)})` : ''}
+                                </Text>
                               </View>
                               <Text style={styles.settingsMenuItemChevron}>{isRTL ? '‹' : '›'}</Text>
                             </TouchableOpacity>
@@ -6447,6 +6574,41 @@ export default function App() {
                         ))}
                       </View>
                     </ScrollView>
+                  )}
+                </View>
+              )}
+
+              {/* Sottovista: Richieste insegnanti (conferma di chi si registra come insegnante) */}
+              {impostazioniVista === 'richiesteInsegnanti' && canConfermareInsegnanti && (
+                <View style={styles.settingsCard}>
+                  <Text style={styles.settingsCardTitle}>{lang === 'ar' ? 'طلبات المعلمين' : 'Richieste insegnanti'}</Text>
+                  <Text style={[styles.infoTextSmall, { marginBottom: 14 }]}>
+                    {lang === 'ar'
+                      ? 'هؤلاء الأشخاص اختاروا "معلم" عند التسجيل. أكّد فقط من تعرف أنه معلم فعلاً. عند الرفض سيُطلب منه إكمال ملفه من جديد.'
+                      : 'Queste persone hanno scelto "Insegnante" alla registrazione. Conferma solo chi sai che è davvero un insegnante. Se rifiuti, al prossimo accesso dovrà completare di nuovo il profilo.'}
+                  </Text>
+                  {richiesteInsegnanteInAttesa.length === 0 ? (
+                    <Text style={styles.infoText}>{lang === 'ar' ? 'لا توجد طلبات معلّقة.' : 'Nessuna richiesta in attesa.'}</Text>
+                  ) : (
+                    richiesteInsegnanteInAttesa.map((u) => (
+                      <View key={u.id} style={[styles.aulaCard, { flexDirection: 'column', alignItems: 'stretch', gap: 8 }]}>
+                        <View>
+                          <Text style={styles.aulaTitle}>{u.nome || u.email}</Text>
+                          <Text style={styles.aulaDesc}>{u.email}</Text>
+                          {!!u.richiestaInsegnanteIl && (
+                            <Text style={styles.aulaDesc}>{formattaDataOra(u.richiestaInsegnanteIl, lang)}</Text>
+                          )}
+                        </View>
+                        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                          <TouchableOpacity style={styles.primaryButtonSmall} onPress={() => decidiRichiestaInsegnante(u, true)}>
+                            <Text style={styles.buttonTextSmall}>{lang === 'ar' ? 'تأكيد كمعلم' : 'Conferma insegnante'}</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity style={styles.smallDeleteBtn} onPress={() => decidiRichiestaInsegnante(u, false)}>
+                            <Text style={styles.btnText}>{lang === 'ar' ? 'رفض' : 'Rifiuta'}</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    ))
                   )}
                 </View>
               )}
