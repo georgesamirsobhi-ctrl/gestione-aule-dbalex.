@@ -954,7 +954,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
             <View style={styles.rigaBottoniAlto}>
               {!restrizione && (
                 <TouchableOpacity style={[styles.bottoneAzioneLarga, { flex: 1 }]} onPress={apriModaleAggiungi}>
-                  <Text style={styles.bottoneAzioneLargaText}>+ {t('aulaStudioAggiungiManualmente', lang)}</Text>
+                  <Text style={styles.bottoneAzioneLargaText}>{t('aulaStudioAggiungiManualmente', lang)}</Text>
                 </TouchableOpacity>
               )}
               {confermateFascia.some((p) => p.statoPresenza === 'Non verificato') && (
@@ -1087,7 +1087,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                 <Text style={styles.notaStorico}>
                   {lang === 'ar'
                     ? `العام الدراسي الحالي (منذ ${dataArabo(inizioAnnoScolastico, lang)})`
-                    : `Anno scolastico in corso (dal ${dataArabo(inizioAnnoScolastico, lang)}): a settembre si riparte da zero.`}
+                    : `Anno scolastico in corso (dal ${inizioAnnoScolastico.substring(8, 10)}/${inizioAnnoScolastico.substring(5, 7)}/${inizioAnnoScolastico.substring(0, 4)}): a settembre si riparte da zero.`}
                 </Text>
 
                 <Text style={styles.titoloSezione}>{lang === 'ar' ? 'ابحث عن طالب' : 'Cerca uno studente'}</Text>
@@ -1140,15 +1140,15 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                       </View>
                       <View style={[styles.casellaRiepilogo, { backgroundColor: colors.success }]}>
                         <Text style={[styles.numeroRiepilogo, { color: '#FFFFFF' }]}>{numArabo(studenteStorico.presenti, lang)}</Text>
-                        <Text style={[styles.etichettaRiepilogo, { color: '#FFFFFF' }]}>{lang === 'ar' ? 'حاضر' : 'Presente'}</Text>
+                        <Text style={[styles.etichettaRiepilogo, { color: '#FFFFFF' }]}>{lang === 'ar' ? 'حضور' : 'Presenze'}</Text>
                       </View>
                       <View style={[styles.casellaRiepilogo, { backgroundColor: colors.danger }]}>
                         <Text style={[styles.numeroRiepilogo, { color: '#FFFFFF' }]}>{numArabo(studenteStorico.assenti, lang)}</Text>
-                        <Text style={[styles.etichettaRiepilogo, { color: '#FFFFFF' }]}>{lang === 'ar' ? 'غائب' : 'Assente'}</Text>
+                        <Text style={[styles.etichettaRiepilogo, { color: '#FFFFFF' }]}>{lang === 'ar' ? 'غياب' : 'Assenze'}</Text>
                       </View>
                       <View style={[styles.casellaRiepilogo, { backgroundColor: colors.warning }]}>
                         <Text style={[styles.numeroRiepilogo, { color: colors.warningText }]}>{numArabo(studenteStorico.ritardi, lang)}</Text>
-                        <Text style={[styles.etichettaRiepilogo, { color: colors.warningText }]}>{lang === 'ar' ? 'متأخر' : 'Ritardo'}</Text>
+                        <Text style={[styles.etichettaRiepilogo, { color: colors.warningText }]}>{lang === 'ar' ? 'تأخير' : 'Ritardi'}</Text>
                       </View>
                     </View>
                     {studenteStorico.prenotazioni.map((p) => (
@@ -1191,7 +1191,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                         {numArabo(i + 1, lang)}. {s.nome} {s.cognome} · {numArabo(s.classe, lang)}
                       </Text>
                       <Text style={[styles.rigaStoricoTesto, { color: colors.danger, fontWeight: '700' }]}>
-                        {numArabo(s.assenti, lang)} {lang === 'ar' ? 'غياب' : s.assenti === 1 ? 'assenza' : 'assenze'} / {numArabo(s.prenotazioni.length, lang)}
+                        {numArabo(s.assenti, lang)} {lang === 'ar' ? 'غياب من' : s.assenti === 1 ? 'assenza su' : 'assenze su'} {numArabo(s.prenotazioni.length, lang)}
                       </Text>
                     </TouchableOpacity>
                   ))
@@ -1212,13 +1212,13 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                     >
                       <View style={{ flex: 1 }}>
                         <Text style={styles.rigaStoricoTesto}>
-                          {nomeGiornoBreve(g.data)} {giornoMese(g.data)} · {numArabo(g.prenotati, lang)} {lang === 'ar' ? 'محجوز' : 'prenotati'} ·{' '}
+                          {nomeGiornoBreve(g.data)} {giornoMese(g.data)} · {numArabo(g.prenotati, lang)} {lang === 'ar' ? 'محجوز' : g.prenotati === 1 ? 'prenotato' : 'prenotati'} ·{' '}
                           <Text style={{ color: colors.success }}>
-                            {numArabo(g.presenti, lang)} {lang === 'ar' ? 'حاضر' : 'presenti'}
+                            {numArabo(g.presenti, lang)} {lang === 'ar' ? 'حاضر' : g.presenti === 1 ? 'presente' : 'presenti'}
                           </Text>{' '}
                           ·{' '}
                           <Text style={{ color: colors.danger }}>
-                            {numArabo(g.assenti, lang)} {lang === 'ar' ? 'غائب' : 'assenti'}
+                            {numArabo(g.assenti, lang)} {lang === 'ar' ? 'غائب' : g.assenti === 1 ? 'assente' : 'assenti'}
                           </Text>
                         </Text>
                         {g.insegnanti.length > 0 && (
