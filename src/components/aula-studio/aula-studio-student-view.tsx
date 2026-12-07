@@ -122,14 +122,14 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
   useEffect(() => {
     if (!dataSelezionata || configAula.fasce.length === 0) return;
     setFasceSelezionate((prev) => {
-      const valide = prev.filter((f) => configAula.fasce.some((cf) => `${cf.inizio}-${cf.fine}` === f));
+      // Restano scelte solo le fasce che esistono in questa aula e non sono già iniziate.
+      const valide = prev.filter((f) => configAula.fasce.some((cf) => `${cf.inizio}-${cf.fine}` === f && !fasciaGiaIniziata(dataSelezionata, cf)));
       if (valide.length > 0) return valide;
       const primaDisponibile = configAula.fasce.find((f) => !fasciaGiaIniziata(dataSelezionata, f));
-      const scelta = primaDisponibile || configAula.fasce[0];
-      return scelta ? [`${scelta.inizio}-${scelta.fine}`] : [];
+      return primaDisponibile ? [`${primaDisponibile.inizio}-${primaDisponibile.fine}`] : [];
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataSelezionata, aulaId]);
+  }, [dataSelezionata, aulaId, configAula.fasce.map((f) => `${f.inizio}-${f.fine}`).join(',')]);
 
   const chiaveStudente = profiloAulaStudio
     ? calcolaChiaveStudente(profiloAulaStudio.classe, profiloAulaStudio.numeroRegistro)
@@ -163,6 +163,20 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
     if (!profiloAulaStudio || !dataSelezionata) return;
     if (fasceSelezionate.length === 0) {
       mostraAlert(t('attenzione', lang), t('aulaStudioSelezionaAlmenoUnaFascia', lang));
+      return;
+    }
+    // Controllo finale: niente orari già iniziati o non più presenti nella configurazione dell'aula.
+    const fasceAncoraValide = fasceSelezionate.filter((f) =>
+      configAula.fasce.some((cf) => `${cf.inizio}-${cf.fine}` === f && !fasciaGiaIniziata(dataSelezionata, cf))
+    );
+    if (fasceAncoraValide.length !== fasceSelezionate.length) {
+      setFasceSelezionate(fasceAncoraValide);
+      mostraAlert(
+        t('attenzione', lang),
+        lang === 'ar'
+          ? 'بعض الحصص بدأت بالفعل وتمت إزالتها. تحقق واضغط احجز مرة أخرى.'
+          : 'Alcuni orari sono già iniziati e sono stati tolti. Controlla e premi di nuovo Prenota.'
+      );
       return;
     }
     const chiave = calcolaChiaveStudente(profiloAulaStudio.classe, profiloAulaStudio.numeroRegistro);
@@ -268,6 +282,13 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
     .filter((p) => p.stato !== 'Confermata')
     .map((p) => p.id)
     .join(',');
+  // Ricalcolo ogni minuto: la posizione cambia quando chi è davanti si ritira o viene promosso.
+  const [aggiornaPosizioni, setAggiornaPosizioni] = useState(0);
+  useEffect(() => {
+    if (!chiaviAttesa) return;
+    const id = setInterval(() => setAggiornaPosizioni((x) => x + 1), 60000);
+    return () => clearInterval(id);
+  }, [chiaviAttesa]);
   useEffect(() => {
     let annullato = false;
     const inAttesa = prenotazioniVisibili.filter((p) => p.stato !== 'Confermata');
@@ -283,7 +304,7 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
       annullato = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chiaviAttesa, db]);
+  }, [chiaviAttesa, db, aggiornaPosizioni]);
 
   const testoPulsantePrenota = () => {
     if (!dataSelezionata || fasceSelezionate.length === 0) return t('aulaStudioPrenota', lang);

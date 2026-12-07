@@ -237,23 +237,35 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
 
   // Azioni consentite: sempre per un gestore reale; per un insegnante con accesso a turno, solo da
   // MINUTI_ANTICIPO_SBLOCCO_FASCIA minuti prima dell'inizio della propria fascia confermata.
+  // Ricontrollo ogni 30 secondi, così i pulsanti si sbloccano da soli all'orario giusto.
+  const [orologio, setOrologio] = useState(0);
+  useEffect(() => {
+    if (!restrizione) return;
+    const id = setInterval(() => setOrologio((x) => x + 1), 30000);
+    return () => clearInterval(id);
+  }, [restrizione]);
   const azioniConsentite = useMemo(() => {
     if (!restrizione) return true;
     const f = parseFasciaStringa(restrizione.fascia);
     if (!f) return true;
     return fasciaSbloccataAnticipo(restrizione.data, f, MINUTI_ANTICIPO_SBLOCCO_FASCIA);
-  }, [restrizione]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restrizione, orologio]);
 
   // ---- Cambio stato presenza (menu a tendina colorato) ----
   const [dropdownPresenzaId, setDropdownPresenzaId] = useState<string | null>(null);
 
   const cambiaPresenza = async (p: PrenotazioneAulaStudio, stato: StatoPresenzaAulaStudio) => {
     setDropdownPresenzaId(null);
-    await aggiornaStatoPresenza(db, p.id, stato);
-    await registraAttivita(
-      TIPI_REGISTRO_AULA_STUDIO.PRESENZA_AGGIORNATA,
-      `${p.nome} ${p.cognome} (${p.classe}, n. ${p.numero}) → ${stato} — ${p.aulaNome} ${p.data} ${p.fascia}`
-    );
+    try {
+      await aggiornaStatoPresenza(db, p.id, stato);
+      await registraAttivita(
+        TIPI_REGISTRO_AULA_STUDIO.PRESENZA_AGGIORNATA,
+        `${p.nome} ${p.cognome} (${p.classe}, n. ${p.numero}) → ${stato} — ${p.aulaNome} ${p.data} ${p.fascia}`
+      );
+    } catch (e: any) {
+      mostraAlert(t('errore', lang), e?.message || t('aulaStudioErroreGenerico', lang));
+    }
   };
 
   // ---- Aggiunta manuale ----
@@ -386,6 +398,12 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
     );
   };
 
+  // "Rifiuta" toglie il posto: ha senso solo per una prenotazione non ancora finita (mai per lo storico).
+  const prenotazioneGiaFinita = (p: PrenotazioneAulaStudio) => {
+    const f = parseFasciaStringa(p.fascia);
+    return f ? fasciaTerminata(p.data, f) : true;
+  };
+
   const eseguiAzioneTerzoPallino = async (azione: (typeof AZIONI_TERZO_PALLINO)[keyof typeof AZIONI_TERZO_PALLINO]) => {
     if (!studenteAzione) return;
     const p = studenteAzione;
@@ -412,7 +430,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
           creatoDaNome: userName,
           timestamp: Date.now(),
         });
-      } else if (azione === AZIONI_TERZO_PALLINO.RIFIUTA) {
+      } else if (azione === AZIONI_TERZO_PALLINO.RIFIUTA && !prenotazioneGiaFinita(p)) {
         // Il posto liberato va al primo in lista d'attesa: avvisarlo, come quando si ritira uno studente.
         const promosso = await cancellaPrenotazioneAulaStudio(db, p.id);
         if (promosso) {
@@ -445,7 +463,20 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
     [turni, aule]
   );
 
+  // Un solo tocco alla volta su Conferma/Rifiuta (niente notifiche doppie), con messaggio se qualcosa va storto.
+  const [decisioneInCorso, setDecisioneInCorso] = useState<string | null>(null);
   const decidiTurno = async (r: RichiestaTurno, esito: 'confermata' | 'rifiutata') => {
+    if (decisioneInCorso) return;
+    setDecisioneInCorso(r.id);
+    try {
+      await decidiTurnoEsegui(r, esito);
+    } catch (e: any) {
+      mostraAlert(t('errore', lang), e?.message || t('aulaStudioErroreGenerico', lang));
+    } finally {
+      setDecisioneInCorso(null);
+    }
+  };
+  const decidiTurnoEsegui = async (r: RichiestaTurno, esito: 'confermata' | 'rifiutata') => {
     if (esito === 'confermata') {
       await confermaTurno(db, r.id, user?.uid || '', userName);
     } else {
@@ -672,7 +703,9 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
     (storicoPrenotazioni || []).forEach((p) => {
       (perGiorno[p.data] = perGiorno[p.data] || []).push(p);
     });
+    const oggi = oggiIso();
     return Object.keys(perGiorno)
+      .filter((data) => data < oggi)
       .sort((a, b) => b.localeCompare(a))
       .map((data) => {
         const lista = perGiorno[data];
@@ -701,7 +734,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
     return Object.values(mappa).map((s) => ({
       ...s,
       prenotazioni: s.prenotazioni.sort((a, b) => b.data.localeCompare(a.data)),
-      presenti: s.prenotazioni.filter((p) => p.statoPresenza === 'Presente').length,
+      presenti: s.prenotazioni.filter((p) => p.statoPresenza === 'Presente' || p.statoPresenza === 'In Ritardo' || p.statoPresenza === 'Uscito Anticipo').length,
       assenti: s.prenotazioni.filter((p) => p.statoPresenza === 'Assente').length,
       ritardi: s.prenotazioni.filter((p) => p.statoPresenza === 'In Ritardo').length,
     }));
@@ -1080,7 +1113,9 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
         {/* ================= STORICO ================= */}
         {!restrizione && sezione === 'storico' && (
           <>
-            {storicoPrenotazioni === null ? (
+            {!aulaId ? (
+              <Text style={styles.testoInfo}>{lang === 'ar' ? 'لا توجد قاعة دراسة متاحة.' : 'Nessuna Aula Studio disponibile.'}</Text>
+            ) : storicoPrenotazioni === null ? (
               <Text style={styles.testoInfo}>{lang === 'ar' ? 'تحميل...' : 'Caricamento...'}</Text>
             ) : (
               <>
@@ -1505,9 +1540,11 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
             <TouchableOpacity style={[styles.bottoneAzioneTerza, { backgroundColor: colors.danger }]} onPress={() => eseguiAzioneTerzoPallino(AZIONI_TERZO_PALLINO.BLOCCA)}>
               <Text style={styles.bottonePrimarioText}>{t('aulaStudioAzioneBlocca', lang)}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.bottoneAzioneTerza, { backgroundColor: colors.warning }]} onPress={() => eseguiAzioneTerzoPallino(AZIONI_TERZO_PALLINO.RIFIUTA)}>
-              <Text style={[styles.bottonePrimarioText, { color: colors.warningText }]}>{t('aulaStudioAzioneRifiuta', lang)}</Text>
-            </TouchableOpacity>
+            {studenteAzione && !prenotazioneGiaFinita(studenteAzione) && (
+              <TouchableOpacity style={[styles.bottoneAzioneTerza, { backgroundColor: colors.warning }]} onPress={() => eseguiAzioneTerzoPallino(AZIONI_TERZO_PALLINO.RIFIUTA)}>
+                <Text style={[styles.bottonePrimarioText, { color: colors.warningText }]}>{t('aulaStudioAzioneRifiuta', lang)}</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity style={[styles.bottoneAzioneTerza, { backgroundColor: colors.moveBtn }]} onPress={() => eseguiAzioneTerzoPallino(AZIONI_TERZO_PALLINO.ALTRA_POSSIBILITA)}>
               <Text style={[styles.bottonePrimarioText, { color: colors.textMain }]}>{t('aulaStudioAzioneAltraPossibilita', lang)}</Text>
             </TouchableOpacity>

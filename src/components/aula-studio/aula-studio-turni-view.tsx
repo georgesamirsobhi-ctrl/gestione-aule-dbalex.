@@ -203,6 +203,11 @@ export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
     if (stato.tipo === 'libero') {
       setRichiestaDaConfermare({ data, fascia: fasciaStr });
     } else if (stato.tipo === 'mio') {
+      const f = parseFasciaStringa(fasciaStr);
+      if (f && fasciaTerminata(data, f)) {
+        mostraAlert('', lang === 'ar' ? 'هذه المناوبة انتهت.' : 'Questo turno è già finito.');
+        return;
+      }
       setAppelloAperto({ aulaId, data, fascia: fasciaStr });
     } else if (stato.tipo === 'attesa') {
       mostraAlert('', lang === 'ar' ? 'طلبك بانتظار التأكيد.' : 'La tua richiesta è in attesa di conferma.');
