@@ -128,10 +128,10 @@ service cloud.firestore {
     function decisioneRichiestaInsegnante() {
       return ruoloOPermesso(['gestore', 'segreteria', 'segreteriaSBase'], 'puoConfermareInsegnanti')
         && resource.data.get('richiestaInsegnante', null) == 'in attesa'
-        && resource.data.get('role', 'utente') == 'utente'
+        && resource.data.get('role', 'utente') in ['utente', 'studente']
         && campiCambiati().hasOnly(['role', 'richiestaInsegnante', 'profiloCompleto',
                                     'richiestaInsegnanteDecisaDa', 'richiestaInsegnanteDecisaIl'])
-        && request.resource.data.get('role', 'utente') in ['utente', 'insegnante'];
+        && request.resource.data.get('role', 'utente') in ['utente', 'studente', 'insegnante'];
     }
 
     match /users/{uid} {

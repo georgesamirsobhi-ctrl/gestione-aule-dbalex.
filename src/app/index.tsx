@@ -4395,7 +4395,7 @@ export default function App() {
   const canAssegnarePermessiRuoliPersonalizzati = haPermesso(currentUserData, 'puoAssegnarePermessiRuoliPersonalizzati', puoAssegnarePermessiRuoliPersonalizzati);
   const canGestireAulaStudio = haPermesso(currentUserData, 'puoGestireAulaStudio', puoGestireAulaStudio);
   const canConfermareInsegnanti = haPermesso(currentUserData, 'puoConfermareInsegnanti', puoConfermareInsegnanti);
-  const richiesteInsegnanteInAttesa = utentiLista.filter((u) => u.richiestaInsegnante === 'in attesa' && (u.role || 'utente') === 'utente');
+  const richiesteInsegnanteInAttesa = utentiLista.filter((u) => u.richiestaInsegnante === 'in attesa' && ['utente', 'studente'].includes(u.role || 'utente'));
   const canGestireManuali = haPermesso(currentUserData, 'puoGestireManuali', puoGestireManuali) && Platform.OS === 'web';
   const canVedereManualiAmministrativi = haPermesso(currentUserData, 'puoVedereManualiAmministrativi', puoVedereManualiAmministrativi);
   // Controlla, alla prima apertura della schermata Impostazioni → Manuali, se esiste già
@@ -5099,7 +5099,7 @@ export default function App() {
         {/* ------ VISTA HOME (sezioni) ------ */}
         {vistaAttiva === 'home' && !sezioneSelezionata && (
           <ScrollView contentContainerStyle={styles.bodyContent}>
-            {userRole === 'utente' && currentUserData?.richiestaInsegnante === 'in attesa' && (
+            {(userRole === 'utente' || userRole === 'studente') && currentUserData?.richiestaInsegnante === 'in attesa' && (
               <View style={[styles.aulaCard, { borderColor: colors.warning, borderWidth: 1 }]}>
                 <Text style={[styles.infoText, { flex: 1 }]}>
                   ⏳ {lang === 'ar'
