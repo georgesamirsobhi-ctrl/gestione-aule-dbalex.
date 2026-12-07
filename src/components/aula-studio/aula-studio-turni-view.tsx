@@ -1,23 +1,24 @@
 // ============================================================================
-// AULA STUDIO — Vista Insegnante: qualunque insegnante può fare richiesta di
-// turno (assistenza volontaria) scegliendo aula/giorno/una o più fasce. La
-// richiesta va alla segreteria/preside/vice preside/direttore per conferma;
-// una volta confermata, l'insegnante ottiene un pulsante per aprire la pagina
-// Appello, con accesso completo, limitato a quella aula/giorno/fascia (e
-// sbloccato solo da pochi minuti prima dell'inizio — vedi AulaStudioResponsabileView).
+// AULA STUDIO — Vista Insegnante: griglia della settimana (orari × giorni) per
+// l'aula scelta. In ogni casella si vede subito se il turno è tuo, in attesa,
+// già coperto da un collega o libero: toccando "+" si chiede quel turno.
+// La richiesta va alla segreteria/preside/vice preside/direttore per conferma;
+// una volta confermata, l'insegnante apre la pagina Appello, limitata a quella
+// aula/giorno/fascia (sbloccata pochi minuti prima — vedi AulaStudioResponsabileView).
 // ============================================================================
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
-import AulaStudioCalendarioPopup from './aula-studio-calendario-popup';
 import AulaStudioResponsabileView from './aula-studio-responsabile-view';
 import { aulaStudioTipoScuolaConsentito, TIPI_REGISTRO_AULA_STUDIO } from './aula-studio-constants';
 import { richiediTurno, scaduraTurno, useAulaStudioAule, useAulaStudioConfig, useAulaStudioTurni } from './aula-studio-data';
 import {
   AULA_STUDIO_CONFIG_DEFAULT,
+  fasciaGiaIniziata,
   fasciaTerminata,
   formattaSettimana,
   inizioSettimana,
+  isGiornoLavorativo,
   nomeAulaStudio,
   NOMI_GIORNI_BREVI,
   oggiIso,
@@ -27,29 +28,13 @@ import {
 import { AulaStudioSharedProps, RichiestaTurno } from './aula-studio-types';
 import { numArabo, dataArabo } from '../../utils/numeri-arabo';
 
-function coloreStatoTurno(stato: string, colors: Record<string, string>): { bg: string; fg: string } {
-  switch (stato) {
-    case 'confermata':
-      return { bg: colors.success, fg: '#FFFFFF' };
-    case 'rifiutata':
-      return { bg: colors.danger, fg: '#FFFFFF' };
-    case 'scaduta':
-      return { bg: colors.surfaceAlt, fg: colors.textMuted };
-    default:
-      return { bg: colors.warning, fg: colors.warningText };
-  }
-}
-
-function etichettaStatoTurno(stato: string, lang: 'it' | 'ar'): string {
-  const mappa: Record<string, [string, string]> = {
-    'in attesa': ['In attesa', 'قيد الانتظار'],
-    confermata: ['Confermata', 'مؤكَّدة'],
-    rifiutata: ['Rifiutata', 'مرفوضة'],
-    scaduta: ['Scaduta', 'منتهية'],
-  };
-  const coppia = mappa[stato] || [stato, stato];
-  return lang === 'ar' ? coppia[1] : coppia[0];
-}
+type StatoCasella =
+  | { tipo: 'mio'; richiesta: RichiestaTurno }
+  | { tipo: 'attesa'; richiesta: RichiestaTurno }
+  | { tipo: 'collega'; nome: string }
+  | { tipo: 'libero' }
+  | { tipo: 'passato' }
+  | { tipo: 'chiuso' };
 
 export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
   const {
@@ -74,100 +59,35 @@ export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
 
   const [aulaId, setAulaId] = useState<string>('');
   const configAula = configPerAula[aulaId] || AULA_STUDIO_CONFIG_DEFAULT;
-  const [dataSelezionata, setDataSelezionata] = useState<string>(oggiIso());
+  const aulaCorrente = aule.find((a) => a.id === aulaId);
 
   // Sceglie automaticamente la prima aula disponibile appena l'elenco (dinamico) è pronto.
   useEffect(() => {
     if (aulaId || aule.length === 0) return;
     setAulaId(aule[0].id);
   }, [aulaId, aule]);
-  const [giornoPopupAperto, setGiornoPopupAperto] = useState(false);
-  const [fasceScelte, setFasceScelte] = useState<string[]>([]);
+
+  const [settimana, setSettimana] = useState<string>(inizioSettimana(oggiIso()));
+  const [richiestaDaConfermare, setRichiestaDaConfermare] = useState<{ data: string; fascia: string } | null>(null);
   const [invioInCorso, setInvioInCorso] = useState(false);
   const [appelloAperto, setAppelloAperto] = useState<{ aulaId: string; data: string; fascia: string } | null>(null);
-  const [settimanaVisualizzata, setSettimanaVisualizzata] = useState<string>(inizioSettimana(oggiIso()));
-  const [giornoDettaglioAperto, setGiornoDettaglioAperto] = useState<string | null>(null);
-
-  const toggleFascia = (fasciaStr: string) => {
-    setFasceScelte((prev) => (prev.includes(fasciaStr) ? prev.filter((f) => f !== fasciaStr) : [...prev, fasciaStr]));
-  };
 
   const mieRichieste = useMemo(
     () => turni.filter((r) => r.insegnanteUid === user?.uid).sort((a, b) => b.creatoTimestamp - a.creatoTimestamp),
     [turni, user?.uid]
   );
 
-  // Giorni confermati raggruppati per data, per il calendario "I tuoi giorni confermati".
-  const richiesteConfermatePerGiorno = useMemo(() => {
-    const mappa: Record<string, RichiestaTurno[]> = {};
-    mieRichieste
-      .filter((r) => r.stato === 'confermata')
-      .forEach((r) => {
-        if (!mappa[r.data]) mappa[r.data] = [];
-        mappa[r.data].push(r);
-      });
-    return mappa;
-  }, [mieRichieste]);
-  const haGiorniConfermati = Object.keys(richiesteConfermatePerGiorno).length > 0;
-
-  // Deep-link da una notifica (nuova richiesta/esito): apre direttamente il giorno confermato in questione.
+  // Deep-link da una notifica (esito richiesta): porta alla settimana e all'aula del turno.
   useEffect(() => {
     if (!richiestaTurnoDaAprireId) return;
     const r = mieRichieste.find((x) => x.id === richiestaTurnoDaAprireId);
-    if (r && r.stato === 'confermata') {
-      setSettimanaVisualizzata(inizioSettimana(r.data));
-      setGiornoDettaglioAperto(r.data);
+    if (r) {
+      setAulaId(r.aulaId);
+      setSettimana(inizioSettimana(r.data));
     }
     onRichiestaTurnoAperta?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [richiestaTurnoDaAprireId]);
-
-  const inviaRichiesta = async () => {
-    if (!user?.uid || fasceScelte.length === 0) {
-      mostraAlert(t('attenzione', lang), lang === 'ar' ? 'اختر حصة واحدة على الأقل' : 'Seleziona almeno una fascia.');
-      return;
-    }
-    setInvioInCorso(true);
-    try {
-      const aula = aule.find((a) => a.id === aulaId);
-      if (!aula) {
-        setInvioInCorso(false);
-        return;
-      }
-      const id = await richiediTurno(db, {
-        insegnanteUid: user.uid,
-        insegnanteNome: userName,
-        insegnanteEmail: user.email || null,
-        aulaId,
-        aulaNome: aula.nome,
-        data: dataSelezionata,
-        fasce: fasceScelte,
-      });
-      await registraAttivita(
-        TIPI_REGISTRO_AULA_STUDIO.RICHIESTA_TURNO,
-        `${userName} — ${aula.nome} ${dataSelezionata} ${fasceScelte.join(', ')}`
-      );
-      const gestoriDaAvvisare = (gestoriAulaStudio || []).filter((g) => {
-        const tipoConsentito = aulaStudioTipoScuolaConsentito(g.role || '');
-        return !tipoConsentito || tipoConsentito === aula.tipoScuola;
-      });
-      await Promise.all(
-        gestoriDaAvvisare.map((g) =>
-          inviaNotificaConPreferenza(
-            g.uid,
-            'richiesta_turno_aula_studio',
-            lang === 'ar' ? 'طلب مناوبة جديد' : 'Nuova richiesta di turno',
-            `${userName} — ${aula.nome} — ${dataSelezionata} — ${fasceScelte.join(', ')}`,
-            { richiestaTurnoId: id }
-          )
-        )
-      );
-      setFasceScelte([]);
-      mostraAlert('', lang === 'ar' ? 'تم إرسال الطلب' : 'Richiesta inviata.');
-    } finally {
-      setInvioInCorso(false);
-    }
-  };
 
   // Scadenza automatica lato client (ridondante rispetto a quella nella vista Responsabile, innocua).
   const scaduteProcessate = useRef<Set<string>>(new Set());
@@ -188,25 +108,106 @@ export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mieRichieste]);
 
-  // Fasce attualmente accessibili: richieste confermate la cui fascia non è ancora terminata.
-  const fasceAttiveConfermate = useMemo(() => {
+  // Giorni di scuola della settimana mostrata (niente venerdì/domenica/ferie).
+  const giorniSettimana = useMemo(
+    () => Array.from({ length: 7 }, (_, i) => spostaGiorno(settimana, i)).filter((g) => isGiornoLavorativo(g, configAula.ferieExtra)),
+    [settimana, configAula.ferieExtra]
+  );
+  const nomeGiornoBreve = (iso: string) => {
+    const d = new Date(Number(iso.substring(0, 4)), Number(iso.substring(5, 7)) - 1, Number(iso.substring(8, 10)));
+    return (NOMI_GIORNI_BREVI[lang] || NOMI_GIORNI_BREVI.it)[(d.getDay() + 6) % 7];
+  };
+  const giornoMese = (iso: string) => numArabo(`${iso.substring(8, 10)}/${iso.substring(5, 7)}`, lang);
+
+  const statoCasella = (data: string, fasciaStr: string): StatoCasella => {
+    const delGiorno = turni.filter((r) => r.aulaId === aulaId && r.data === data && r.fasce.includes(fasciaStr));
+    const mio = delGiorno.find((r) => r.insegnanteUid === user?.uid && (r.stato === 'confermata' || r.stato === 'in attesa'));
+    if (mio) return mio.stato === 'confermata' ? { tipo: 'mio', richiesta: mio } : { tipo: 'attesa', richiesta: mio };
+    const collega = delGiorno.find((r) => r.stato === 'confermata');
+    if (collega) return { tipo: 'collega', nome: (collega.insegnanteNome || '').split(' ').slice(-1)[0] || collega.insegnanteNome };
+    const f = parseFasciaStringa(fasciaStr);
+    if (f && fasciaGiaIniziata(data, f)) return { tipo: 'passato' };
+    return { tipo: 'libero' };
+  };
+
+  // "Oggi sei di turno": il primo turno confermato di oggi non ancora finito.
+  const turnoDiOggi = useMemo(() => {
+    const oggi = oggiIso();
     const adesso = new Date();
     const elenco: { aulaId: string; aulaNome: string; data: string; fascia: string }[] = [];
     mieRichieste
-      .filter((r) => r.stato === 'confermata')
-      .forEach((r) => {
+      .filter((r) => r.stato === 'confermata' && r.data === oggi)
+      .forEach((r) =>
         r.fasce.forEach((fStr) => {
           const f = parseFasciaStringa(fStr);
-          if (f && !fasciaTerminata(r.data, f, adesso)) {
-            elenco.push({ aulaId: r.aulaId, aulaNome: r.aulaNome, data: r.data, fascia: fStr });
-          }
-        });
-      });
-    return elenco;
+          if (f && !fasciaTerminata(r.data, f, adesso)) elenco.push({ aulaId: r.aulaId, aulaNome: r.aulaNome, data: r.data, fascia: fStr });
+        })
+      );
+    return elenco.sort((a, b) => a.fascia.localeCompare(b.fascia))[0] || null;
   }, [mieRichieste]);
 
-  // Date che hanno almeno una fascia confermata con accesso ancora attivo (non terminata) — per il pallino sul calendario.
-  const dateConAccessoAttivo = useMemo(() => new Set(fasceAttiveConfermate.map((f) => f.data)), [fasceAttiveConfermate]);
+  // Prossimi turni (confermati o in attesa) da oggi in poi.
+  const prossimiTurni = useMemo(() => {
+    const adesso = new Date();
+    const righe: { r: RichiestaTurno; fascia: string }[] = [];
+    mieRichieste
+      .filter((r) => r.stato === 'confermata' || r.stato === 'in attesa')
+      .forEach((r) =>
+        r.fasce.forEach((fStr) => {
+          const f = parseFasciaStringa(fStr);
+          if (f && !fasciaTerminata(r.data, f, adesso)) righe.push({ r, fascia: fStr });
+        })
+      );
+    return righe.sort((a, b) => (a.r.data + a.fascia).localeCompare(b.r.data + b.fascia)).slice(0, 8);
+  }, [mieRichieste]);
+
+  const inviaRichiesta = async (data: string, fascia: string) => {
+    if (!user?.uid || !aulaCorrente) return;
+    setInvioInCorso(true);
+    try {
+      const id = await richiediTurno(db, {
+        insegnanteUid: user.uid,
+        insegnanteNome: userName,
+        insegnanteEmail: user.email || null,
+        aulaId,
+        aulaNome: aulaCorrente.nome,
+        data,
+        fasce: [fascia],
+      });
+      await registraAttivita(TIPI_REGISTRO_AULA_STUDIO.RICHIESTA_TURNO, `${userName} — ${aulaCorrente.nome} ${data} ${fascia}`);
+      const gestoriDaAvvisare = (gestoriAulaStudio || []).filter((g) => {
+        const tipoConsentito = aulaStudioTipoScuolaConsentito(g.role || '');
+        return !tipoConsentito || tipoConsentito === aulaCorrente.tipoScuola;
+      });
+      await Promise.all(
+        gestoriDaAvvisare.map((g) =>
+          inviaNotificaConPreferenza(
+            g.uid,
+            'richiesta_turno_aula_studio',
+            lang === 'ar' ? 'طلب مناوبة جديد' : 'Nuova richiesta di turno',
+            `${userName} — ${aulaCorrente.nome} — ${data} — ${fascia}`,
+            { richiestaTurnoId: id }
+          )
+        )
+      );
+      setRichiestaDaConfermare(null);
+      mostraAlert('', lang === 'ar' ? 'تم إرسال الطلب. ستصلك رسالة عند التأكيد.' : 'Richiesta inviata. Riceverai un messaggio quando viene confermata.');
+    } catch (e: any) {
+      mostraAlert(t('errore', lang), e?.message || 'Errore');
+    } finally {
+      setInvioInCorso(false);
+    }
+  };
+
+  const tocca = (data: string, fasciaStr: string, stato: StatoCasella) => {
+    if (stato.tipo === 'libero') {
+      setRichiestaDaConfermare({ data, fascia: fasciaStr });
+    } else if (stato.tipo === 'mio') {
+      setAppelloAperto({ aulaId, data, fascia: fasciaStr });
+    } else if (stato.tipo === 'attesa') {
+      mostraAlert('', lang === 'ar' ? 'طلبك بانتظار التأكيد.' : 'La tua richiesta è in attesa di conferma.');
+    }
+  };
 
   if (appelloAperto) {
     return (
@@ -219,154 +220,169 @@ export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
     );
   }
 
+  const fasce = configAula?.fasce || [];
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ padding: 16 }}>
       <View style={styles.contenutoWrap}>
-        <Text style={styles.titolo}>{lang === 'ar' ? 'مناوبة قاعة الدراسة' : 'Turno Aula Studio'}</Text>
+        <Text style={styles.titolo}>{lang === 'ar' ? 'مناوباتي في قاعة الدراسة' : 'I miei turni in Aula Studio'}</Text>
 
-        {haGiorniConfermati && (
-          <View style={styles.sezione}>
-            <Text style={styles.titoloSezione}>{lang === 'ar' ? 'أيامك المؤكدة' : 'I tuoi giorni confermati'}</Text>
-            <View style={styles.navMese}>
-              <TouchableOpacity style={styles.freccia} onPress={() => setSettimanaVisualizzata((s) => spostaGiorno(s, -7))}>
-                <Text style={styles.frecciaText}>‹</Text>
-              </TouchableOpacity>
-              <Text style={styles.testoMese}>{numArabo(formattaSettimana(settimanaVisualizzata, lang), lang)}</Text>
-              <TouchableOpacity style={styles.freccia} onPress={() => setSettimanaVisualizzata((s) => spostaGiorno(s, 7))}>
-                <Text style={styles.frecciaText}>›</Text>
-              </TouchableOpacity>
+        {turnoDiOggi && (
+          <View style={styles.bannerOggi}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.bannerOggiEtichetta}>
+                {lang === 'ar' ? 'اليوم أنت مناوب' : 'Oggi sei di turno'} · {numArabo(turnoDiOggi.fascia, lang)}
+              </Text>
+              <Text style={styles.bannerOggiTesto}>
+                {nomeAulaStudio(aule.find((a) => a.id === turnoDiOggi.aulaId), lang) || turnoDiOggi.aulaNome}
+              </Text>
             </View>
-            <View style={styles.dayGrid}>
-              {Array.from({ length: 7 }, (_, i) => i).map((i) => {
-                const giornoStr = spostaGiorno(settimanaVisualizzata, i);
-                const giornoNum = parseInt(giornoStr.substring(8, 10), 10);
-                const nomeGiorno = (NOMI_GIORNI_BREVI[lang] || NOMI_GIORNI_BREVI.it)[i];
-                const confermato = !!richiesteConfermatePerGiorno[giornoStr];
-                const accessoAttivo = dateConAccessoAttivo.has(giornoStr);
-                return (
-                  <TouchableOpacity
-                    key={giornoStr}
-                    disabled={!confermato}
-                    style={[styles.dayButtonSettimana, confermato ? styles.dayButtonFree : styles.dayButtonPast]}
-                    onPress={() => setGiornoDettaglioAperto(giornoStr)}
-                  >
-                    <Text style={[styles.dayButtonNomeGiorno, !confermato && styles.dayButtonTextPast]}>{nomeGiorno}</Text>
-                    <Text style={[styles.dayButtonText, !confermato && styles.dayButtonTextPast]}>{numArabo(giornoNum, lang)}</Text>
-                    {accessoAttivo && <View style={styles.pallinoAccessoAttivo} />}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+            <TouchableOpacity style={styles.bottoneAppello} onPress={() => setAppelloAperto(turnoDiOggi)}>
+              <Text style={styles.bottoneAppelloText}>{lang === 'ar' ? 'الحضور ›' : 'Appello ›'}</Text>
+            </TouchableOpacity>
           </View>
         )}
 
-        <View style={styles.sezione}>
-          <Text style={styles.titoloSezione}>{lang === 'ar' ? 'طلب مناوبة جديدة' : 'Richiedi un turno'}</Text>
+        <View style={styles.rigaAule}>
+          {aule.map((a) => (
+            <TouchableOpacity key={a.id} style={[styles.chipAula, aulaId === a.id && styles.chipAulaAttiva]} onPress={() => setAulaId(a.id)}>
+              <Text style={[styles.chipAulaText, aulaId === a.id && styles.chipAulaTextAttiva]}>{nomeAulaStudio(a, lang)}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
 
-          <View style={styles.rigaAule}>
-            {aule.map((a) => (
-              <TouchableOpacity
-                key={a.id}
-                style={[styles.chipAula, aulaId === a.id && styles.chipAulaAttiva]}
-                onPress={() => {
-                  setAulaId(a.id);
-                  setFasceScelte([]);
-                }}
-              >
-                <Text style={[styles.chipAulaText, aulaId === a.id && styles.chipAulaTextAttiva]}>{nomeAulaStudio(a, lang)}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          <TouchableOpacity style={styles.casellaGiorno} onPress={() => setGiornoPopupAperto(true)}>
-            <Text style={styles.casellaGiornoText}>{dataArabo(dataSelezionata, lang)}</Text>
-            <Text style={styles.casellaSceltaIcona}>📅</Text>
+        <View style={styles.navSettimana}>
+          <TouchableOpacity style={styles.freccia} onPress={() => setSettimana((s) => spostaGiorno(s, -7))}>
+            <Text style={styles.frecciaText}>‹</Text>
           </TouchableOpacity>
-          <AulaStudioCalendarioPopup
-            visible={giornoPopupAperto}
-            onClose={() => setGiornoPopupAperto(false)}
-            dataSelezionata={dataSelezionata}
-            onSeleziona={(d) => {
-              setDataSelezionata(d);
-              setFasceScelte([]);
-            }}
-            colors={colors}
-            lang={lang}
-            titolo={t('aulaStudioScegliGiorno', lang)}
-          />
+          <Text style={styles.testoSettimana}>{numArabo(formattaSettimana(settimana, lang), lang)}</Text>
+          <TouchableOpacity style={styles.freccia} onPress={() => setSettimana((s) => spostaGiorno(s, 7))}>
+            <Text style={styles.frecciaText}>›</Text>
+          </TouchableOpacity>
+        </View>
 
-          <Text style={styles.etichetta}>{lang === 'ar' ? 'الحصص' : 'Fasce'}</Text>
-          <View style={styles.rigaFasce}>
-            {(configAula?.fasce || []).map((f) => {
+        {fasce.length === 0 || giorniSettimana.length === 0 ? (
+          <Text style={styles.testoInfo}>{lang === 'ar' ? 'لا توجد حصص في هذا الأسبوع.' : 'Nessuna fascia oraria in questa settimana.'}</Text>
+        ) : (
+          <View style={styles.griglia}>
+            <View style={styles.rigaGriglia}>
+              <View style={styles.cellaOrario} />
+              {giorniSettimana.map((g) => (
+                <View key={g} style={styles.cellaIntestazione}>
+                  <Text style={[styles.intestazioneGiorno, g === oggiIso() && { color: colors.primary }]}>{nomeGiornoBreve(g)}</Text>
+                  <Text style={[styles.intestazioneData, g === oggiIso() && { color: colors.primary }]}>{giornoMese(g)}</Text>
+                </View>
+              ))}
+            </View>
+            {fasce.map((f) => {
               const fasciaStr = `${f.inizio}-${f.fine}`;
-              const attiva = fasceScelte.includes(fasciaStr);
               return (
-                <TouchableOpacity key={fasciaStr} style={[styles.chipFascia, attiva && styles.chipFasciaAttiva]} onPress={() => toggleFascia(fasciaStr)}>
-                  <Text style={[styles.chipFasciaText, attiva && styles.chipFasciaTextAttiva]}>{numArabo(fasciaStr, lang)}</Text>
-                </TouchableOpacity>
+                <View key={fasciaStr} style={styles.rigaGriglia}>
+                  <View style={styles.cellaOrario}>
+                    <Text style={styles.testoOrario}>{numArabo(f.inizio, lang)}</Text>
+                  </View>
+                  {giorniSettimana.map((g) => {
+                    const stato = statoCasella(g, fasciaStr);
+                    const stile =
+                      stato.tipo === 'mio'
+                        ? styles.cellaMia
+                        : stato.tipo === 'attesa'
+                        ? styles.cellaAttesa
+                        : stato.tipo === 'collega'
+                        ? styles.cellaCollega
+                        : stato.tipo === 'libero'
+                        ? styles.cellaLibera
+                        : styles.cellaPassata;
+                    const testo =
+                      stato.tipo === 'mio'
+                        ? lang === 'ar' ? 'لك' : 'Tuo'
+                        : stato.tipo === 'attesa'
+                        ? lang === 'ar' ? 'انتظار' : 'Attesa'
+                        : stato.tipo === 'collega'
+                        ? stato.nome
+                        : stato.tipo === 'libero'
+                        ? '+'
+                        : '—';
+                    const coloreTesto =
+                      stato.tipo === 'mio'
+                        ? '#FFFFFF'
+                        : stato.tipo === 'attesa'
+                        ? colors.warningText
+                        : stato.tipo === 'libero'
+                        ? colors.primary
+                        : colors.textMuted;
+                    return (
+                      <TouchableOpacity
+                        key={g}
+                        style={[styles.cella, stile]}
+                        disabled={stato.tipo === 'collega' || stato.tipo === 'passato'}
+                        onPress={() => tocca(g, fasciaStr, stato)}
+                      >
+                        <Text style={[styles.testoCella, { color: coloreTesto }, stato.tipo === 'libero' && { fontSize: 18 }]} numberOfLines={1}>
+                          {testo}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
               );
             })}
           </View>
+        )}
+        <Text style={styles.legenda}>
+          {lang === 'ar'
+            ? 'اضغط + لطلب المناوبة · أخضر: لك · أصفر: بانتظار التأكيد · رمادي: لزميل'
+            : 'Tocca + per chiedere il turno · Verde: tuo · Giallo: in attesa · Grigio: di un collega'}
+        </Text>
 
-          <TouchableOpacity style={[styles.bottonePrimario, invioInCorso && { opacity: 0.6 }]} onPress={inviaRichiesta} disabled={invioInCorso}>
-            <Text style={styles.bottonePrimarioText}>{lang === 'ar' ? 'إرسال الطلب' : 'Invia richiesta'}</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.sezione}>
-          <Text style={styles.titoloSezione}>{lang === 'ar' ? 'طلباتي' : 'Le mie richieste'}</Text>
-          {mieRichieste.length === 0 ? (
-            <Text style={styles.testoInfo}>{lang === 'ar' ? 'لا توجد طلبات' : 'Nessuna richiesta inviata finora.'}</Text>
-          ) : (
-            mieRichieste.map((r: RichiestaTurno) => {
-              const c = coloreStatoTurno(r.stato, colors);
-              return (
-                <View key={r.id} style={styles.rigaRichiesta}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.rigaRichiestaTesto}>
-                      {nomeAulaStudio(aule.find((a) => a.id === r.aulaId), lang) || r.aulaNome} — {dataArabo(r.data, lang)}
-                    </Text>
-                    <Text style={styles.rigaRichiestaSub}>{numArabo(r.fasce.join(', '), lang)}</Text>
-                  </View>
-                  <View style={[styles.badgeStato, { backgroundColor: c.bg }]}>
-                    <Text style={[styles.badgeStatoText, { color: c.fg }]}>{etichettaStatoTurno(r.stato, lang)}</Text>
-                  </View>
+        <Text style={styles.titoloSezione}>{lang === 'ar' ? 'مناوباتي القادمة' : 'I miei prossimi turni'}</Text>
+        {prossimiTurni.length === 0 ? (
+          <Text style={styles.testoInfo}>{lang === 'ar' ? 'لا توجد مناوبات قادمة.' : 'Nessun turno in programma.'}</Text>
+        ) : (
+          prossimiTurni.map(({ r, fascia }) => {
+            const confermato = r.stato === 'confermata';
+            return (
+              <View key={`${r.id}-${fascia}`} style={styles.rigaProssimo}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rigaProssimoTesto}>
+                    {nomeGiornoBreve(r.data)} {giornoMese(r.data)} · {numArabo(fascia, lang)}
+                  </Text>
+                  <Text style={styles.rigaProssimoSub}>{nomeAulaStudio(aule.find((a) => a.id === r.aulaId), lang) || r.aulaNome}</Text>
                 </View>
-              );
-            })
-          )}
-        </View>
+                <View style={[styles.badgeStato, { backgroundColor: confermato ? colors.success : colors.warning }]}>
+                  <Text style={[styles.badgeStatoText, { color: confermato ? '#FFFFFF' : colors.warningText }]}>
+                    {confermato ? (lang === 'ar' ? 'مؤكَّد' : 'Confermato') : lang === 'ar' ? 'قيد الانتظار' : 'In attesa'}
+                  </Text>
+                </View>
+              </View>
+            );
+          })
+        )}
       </View>
 
-      <Modal visible={!!giornoDettaglioAperto} transparent animationType="fade" onRequestClose={() => setGiornoDettaglioAperto(null)}>
-        <TouchableOpacity style={styles.overlay} activeOpacity={1} onPress={() => setGiornoDettaglioAperto(null)}>
-          <TouchableOpacity activeOpacity={1} style={styles.boxDettaglioGiorno} onPress={() => {}}>
-            <Text style={styles.titoloDettaglioGiorno}>{numArabo(giornoDettaglioAperto, lang)}</Text>
-            {(richiesteConfermatePerGiorno[giornoDettaglioAperto || ''] || []).map((r) => (
-              <View key={r.id} style={styles.rigaDettaglioGiorno}>
-                <Text style={styles.rigaDettaglioGiornoAula}>{r.aulaNome}</Text>
-                {r.fasce.map((fascia) => {
-                  const attiva = fasceAttiveConfermate.some((f) => f.data === r.data && f.aulaId === r.aulaId && f.fascia === fascia);
-                  return (
-                    <TouchableOpacity
-                      key={fascia}
-                      disabled={!attiva}
-                      style={styles.rigaDettaglioGiornoFasciaRiga}
-                      onPress={() => {
-                        setAppelloAperto({ aulaId: r.aulaId, data: r.data, fascia });
-                        setGiornoDettaglioAperto(null);
-                      }}
-                    >
-                      <Text style={styles.rigaDettaglioGiornoFasce}>{numArabo(fascia, lang)}</Text>
-                      {attiva && <Text style={styles.rigaDettaglioGiornoAzione}>{lang === 'ar' ? 'فتح الحضور ›' : 'Apri Appello ›'}</Text>}
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            ))}
-            <TouchableOpacity style={styles.bottonePrimario} onPress={() => setGiornoDettaglioAperto(null)}>
-              <Text style={styles.bottonePrimarioText}>{lang === 'ar' ? 'إغلاق' : 'Chiudi'}</Text>
-            </TouchableOpacity>
+      <Modal visible={!!richiestaDaConfermare} transparent animationType="fade" onRequestClose={() => setRichiestaDaConfermare(null)}>
+        <TouchableOpacity style={styles.overlay} activeOpacity={1} onPress={() => setRichiestaDaConfermare(null)}>
+          <TouchableOpacity activeOpacity={1} style={styles.boxConferma} onPress={() => {}}>
+            <Text style={styles.titoloConferma}>{lang === 'ar' ? 'طلب هذه المناوبة؟' : 'Chiedi questo turno?'}</Text>
+            {richiestaDaConfermare && (
+              <Text style={styles.testoConferma}>
+                {nomeAulaStudio(aulaCorrente, lang)}
+                {'\n'}
+                {dataArabo(richiestaDaConfermare.data, lang)} · {numArabo(richiestaDaConfermare.fascia, lang)}
+              </Text>
+            )}
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+              <TouchableOpacity style={[styles.bottoneSecondario, { flex: 1 }]} onPress={() => setRichiestaDaConfermare(null)}>
+                <Text style={styles.bottoneSecondarioText}>{t('annulla', lang) || 'Annulla'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.bottonePrimario, { flex: 1 }, invioInCorso && { opacity: 0.6 }]}
+                disabled={invioInCorso}
+                onPress={() => richiestaDaConfermare && inviaRichiesta(richiestaDaConfermare.data, richiestaDaConfermare.fascia)}
+              >
+                <Text style={styles.bottonePrimarioText}>{lang === 'ar' ? 'اطلب' : 'Chiedi'}</Text>
+              </TouchableOpacity>
+            </View>
           </TouchableOpacity>
         </TouchableOpacity>
       </Modal>
@@ -377,94 +393,70 @@ export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
 const getStyles = (colors: Record<string, string>) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.bg },
-    contenutoWrap: { maxWidth: 480, width: '100%', alignSelf: 'center' },
-    titolo: { fontSize: 22, fontWeight: '700', color: colors.textMain, marginBottom: 16 },
-    sezione: { backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border, padding: 14, marginBottom: 16 },
-    titoloSezione: { fontSize: 14, fontWeight: '700', color: colors.textMain, marginBottom: 10 },
-    rigaAule: { flexDirection: 'row', marginBottom: 10, flexWrap: 'wrap', gap: 8 },
-    chipAula: { paddingVertical: 10, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt },
+    contenutoWrap: { maxWidth: 520, width: '100%', alignSelf: 'center' },
+    titolo: { fontSize: 20, fontWeight: '700', color: colors.textMain, marginBottom: 14 },
+    bannerOggi: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: colors.primary,
+      borderRadius: 12,
+      paddingVertical: 10,
+      paddingHorizontal: 14,
+      marginBottom: 14,
+      gap: 10,
+    },
+    bannerOggiEtichetta: { color: colors.primaryText, fontSize: 12, opacity: 0.9 },
+    bannerOggiTesto: { color: colors.primaryText, fontSize: 15, fontWeight: '700', marginTop: 2 },
+    bottoneAppello: { backgroundColor: colors.surface, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 12 },
+    bottoneAppelloText: { color: colors.primary, fontWeight: '700' },
+    rigaAule: { flexDirection: 'row', marginBottom: 12, flexWrap: 'wrap', gap: 8 },
+    chipAula: { flexGrow: 1, alignItems: 'center', paddingVertical: 9, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
     chipAulaAttiva: { backgroundColor: colors.primary, borderColor: colors.primary },
     chipAulaText: { color: colors.textMain, fontWeight: '600' },
     chipAulaTextAttiva: { color: colors.primaryText },
-    casellaGiorno: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      backgroundColor: colors.surfaceAlt,
-      borderWidth: 2,
-      borderColor: colors.primary,
-      borderRadius: 10,
-      paddingVertical: 10,
-      paddingHorizontal: 12,
-      marginBottom: 10,
-    },
-    casellaGiornoText: { color: colors.textMain, fontSize: 14, fontWeight: '700' },
-    casellaSceltaIcona: { color: colors.textMuted, fontSize: 13, marginLeft: 6 },
-    etichetta: { color: colors.textSub, fontWeight: '600', fontSize: 12, marginBottom: 6 },
-    rigaFasce: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
-    chipFascia: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt },
-    chipFasciaAttiva: { backgroundColor: colors.primary, borderColor: colors.primary },
-    chipFasciaText: { color: colors.textMain, fontSize: 12, fontWeight: '600' },
-    chipFasciaTextAttiva: { color: colors.primaryText },
-    bottonePrimario: { backgroundColor: colors.primary, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
-    bottonePrimarioText: { color: colors.primaryText, fontWeight: '700' },
+    navSettimana: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
+    freccia: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
+    frecciaText: { fontSize: 18, color: colors.textMain },
+    testoSettimana: { color: colors.textMain, fontWeight: '700', fontSize: 14 },
+    griglia: { gap: 5 },
+    rigaGriglia: { flexDirection: 'row', gap: 5, alignItems: 'stretch' },
+    cellaOrario: { width: 46, justifyContent: 'center' },
+    testoOrario: { color: colors.textMuted, fontSize: 11, fontWeight: '600' },
+    cellaIntestazione: { flex: 1, alignItems: 'center', paddingBottom: 2 },
+    intestazioneGiorno: { color: colors.textMuted, fontSize: 11, fontWeight: '700' },
+    intestazioneData: { color: colors.textMuted, fontSize: 10 },
+    cella: { flex: 1, minHeight: 40, borderRadius: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
+    cellaMia: { backgroundColor: colors.success },
+    cellaAttesa: { backgroundColor: colors.warning },
+    cellaCollega: { backgroundColor: colors.surfaceAlt },
+    cellaLibera: { borderWidth: 1, borderStyle: 'dashed', borderColor: colors.primary, backgroundColor: colors.surface },
+    cellaPassata: { backgroundColor: colors.surface, opacity: 0.45 },
+    testoCella: { fontSize: 11, fontWeight: '700' },
+    legenda: { color: colors.textMuted, fontSize: 11, marginTop: 10, marginBottom: 6 },
+    titoloSezione: { fontSize: 15, fontWeight: '700', color: colors.textMain, marginTop: 18, marginBottom: 8 },
     testoInfo: { color: colors.textMuted, fontSize: 13 },
-    rigaRichiesta: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.border },
-    rigaRichiestaTesto: { color: colors.textMain, fontSize: 13, fontWeight: '600' },
-    rigaRichiestaSub: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
+    rigaProssimo: { flexDirection: 'row', alignItems: 'center', paddingVertical: 9, borderBottomWidth: 1, borderColor: colors.border, gap: 8 },
+    rigaProssimoTesto: { color: colors.textMain, fontSize: 13, fontWeight: '600' },
+    rigaProssimoSub: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
     badgeStato: { borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4 },
     badgeStatoText: { fontSize: 10, fontWeight: '700' },
     bottoneChiudiAppello: { padding: 16, paddingBottom: 0 },
     bottoneChiudiAppelloText: { color: colors.primary, fontWeight: '700', fontSize: 14 },
-    navMese: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 },
-    freccia: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
-    frecciaText: { fontSize: 18, color: colors.textMain },
-    testoMese: { color: colors.textMain, fontWeight: '700', fontSize: 14 },
-    dayGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' },
-    dayButton: { width: 40, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border, position: 'relative' },
-    dayButtonSettimana: {
-      flex: 1,
-      minWidth: 40,
-      height: 52,
-      borderRadius: 10,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderWidth: 1,
-      borderColor: colors.border,
-      position: 'relative',
-      paddingVertical: 4,
-    },
-    dayButtonNomeGiorno: { color: '#FFFFFF', fontWeight: '600', fontSize: 10, marginBottom: 2, textTransform: 'uppercase' },
-    dayButtonFree: { backgroundColor: colors.success },
-    dayButtonPast: { backgroundColor: colors.surface, opacity: 0.35 },
-    dayButtonText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
-    dayButtonTextPast: { color: colors.textMuted },
-    pallinoAccessoAttivo: {
-      position: 'absolute',
-      top: 3,
-      right: 3,
-      width: 9,
-      height: 9,
-      borderRadius: 5,
-      backgroundColor: colors.warning,
-      borderWidth: 1,
-      borderColor: '#FFFFFF',
-    },
     overlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'center', padding: 20 },
-    boxDettaglioGiorno: {
+    boxConferma: {
       backgroundColor: colors.bg,
       borderRadius: 16,
       borderWidth: 1,
       borderColor: colors.border,
-      padding: 16,
+      padding: 18,
       maxWidth: 360,
       width: '100%',
       alignSelf: 'center',
     },
-    titoloDettaglioGiorno: { color: colors.textMain, fontSize: 16, fontWeight: '700', marginBottom: 10 },
-    rigaDettaglioGiorno: { paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.border },
-    rigaDettaglioGiornoAula: { color: colors.textMain, fontSize: 13, fontWeight: '700', marginBottom: 4 },
-    rigaDettaglioGiornoFasciaRiga: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 4 },
-    rigaDettaglioGiornoFasce: { color: colors.textMuted, fontSize: 12 },
-    rigaDettaglioGiornoAzione: { color: colors.primary, fontSize: 12, fontWeight: '700' },
+    titoloConferma: { color: colors.textMain, fontSize: 16, fontWeight: '700', marginBottom: 8 },
+    testoConferma: { color: colors.textMain, fontSize: 14, lineHeight: 20 },
+    bottonePrimario: { backgroundColor: colors.primary, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
+    bottonePrimarioText: { color: colors.primaryText, fontWeight: '700' },
+    bottoneSecondario: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
+    bottoneSecondarioText: { color: colors.textMain, fontWeight: '600' },
   });

@@ -6,7 +6,7 @@
 // manualmente dopo il wizard di primo accesso). "Le mie prenotazioni".
 // ============================================================================
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import AulaStudioCalendarioPopup from './aula-studio-calendario-popup';
 import { TIPI_REGISTRO_AULA_STUDIO } from './aula-studio-constants';
@@ -16,6 +16,7 @@ import {
   contaPalliniSemestre,
   creaPrenotazioneAulaStudio,
   ottieniBloccoAttivo,
+  posizioneListaAttesa,
   trovaConflittoStessaFascia,
   useAulaStudioAule,
   useAulaStudioConfig,
@@ -28,12 +29,15 @@ import {
   calcolaChiaveStudente,
   calcolaSemestreCorrente,
   fasciaGiaIniziata,
+  fasciaTerminata,
   formattaDataIso,
   isEntroLimiteAnticipo,
   isGiornoLavorativo,
   nomeAulaStudio,
+  NOMI_GIORNI_BREVI,
   oggiIso,
   parseDataIso,
+  parseFasciaStringa,
 } from './aula-studio-utils';
 import { AulaStudioSharedProps, BloccoAulaStudio, PrenotazioneAulaStudio } from './aula-studio-types';
 import { numArabo, dataArabo } from '../../utils/numeri-arabo';
@@ -52,7 +56,7 @@ function generaGiorniPrenotabili(anticipoGiorni: number, ferieExtra: any[]): str
 }
 
 export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
-  const { db, user, lang, isRTL, colors, t, mostraAlert, registraAttivita, inviaNotificaConPreferenza, profiloAulaStudio } = props;
+  const { db, user, lang, isRTL, colors, t, mostraAlert, registraAttivita, profiloAulaStudio } = props;
   const styles = useMemo(() => getStyles(colors, isRTL), [colors, isRTL]);
 
   const { configPerAula } = useAulaStudioConfig(db);
@@ -70,7 +74,6 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
   const prenotazioniSospese =
     !!profiloAulaStudio && !(profiloAulaStudio.tipoScuola === 'medie' ? prenotazioniAttive.medie : prenotazioniAttive.ipi);
 
-  const [scheda, setScheda] = useState<'prenota' | 'mie'>('prenota');
   const [aulaId, setAulaId] = useState<string>('');
   const configAula = configPerAula[aulaId] || AULA_STUDIO_CONFIG_DEFAULT;
 
@@ -90,7 +93,6 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
 
   const [dataSelezionata, setDataSelezionata] = useState<string | null>(null);
   const [giornoPopupAperto, setGiornoPopupAperto] = useState(false);
-  const [fasciaPopupAperto, setFasciaPopupAperto] = useState(false);
 
   // Precompila automaticamente sul primo giorno prenotabile disponibile.
   useEffect(() => {
@@ -213,7 +215,6 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
           ? t('aulaStudioPrenotazioneInAttesa', lang)
           : t('aulaStudioPrenotazioneConfermata', lang);
       mostraAlert(t('successo', lang), messaggio);
-      setScheda('mie');
     } catch (e: any) {
       mostraAlert(t('errore', lang), e?.message || t('aulaStudioErroreGenerico', lang));
     } finally {
@@ -245,199 +246,248 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
     }
   };
 
+  // ---- Dati per la pagina (tutto in una schermata) ----
+  const nomeGiornoBreve = (iso: string) => {
+    const d = parseDataIso(iso);
+    return (NOMI_GIORNI_BREVI[lang] || NOMI_GIORNI_BREVI.it)[(d.getDay() + 6) % 7];
+  };
+  const giornoMese = (iso: string) => numArabo(`${iso.substring(8, 10)}/${iso.substring(5, 7)}`, lang);
+  const giorniVeloci = giorniPrenotabili.slice(0, 4);
+  const dataFuoriVeloci = !!dataSelezionata && !giorniVeloci.includes(dataSelezionata);
+
+  // Le mie prenotazioni: solo quelle non ancora finite (le vecchie non servono allo studente).
+  const prenotazioniVisibili = miePrenotazioni.filter((p) => {
+    const f = parseFasciaStringa(p.fascia);
+    return f ? !fasciaTerminata(p.data, f) : true;
+  });
+  const prossima = prenotazioniVisibili.find((p) => p.stato === 'Confermata');
+
+  // Posizione in lista d'attesa ("sei il 2°") per le prenotazioni in attesa.
+  const [posizioni, setPosizioni] = useState<Record<string, number>>({});
+  const chiaviAttesa = prenotazioniVisibili
+    .filter((p) => p.stato !== 'Confermata')
+    .map((p) => p.id)
+    .join(',');
+  useEffect(() => {
+    let annullato = false;
+    const inAttesa = prenotazioniVisibili.filter((p) => p.stato !== 'Confermata');
+    Promise.all(inAttesa.map(async (p) => [p.id, await posizioneListaAttesa(db, p).catch(() => null)] as const)).then((righe) => {
+      if (annullato) return;
+      const mappa: Record<string, number> = {};
+      righe.forEach(([id, pos]) => {
+        if (pos) mappa[id] = pos;
+      });
+      setPosizioni(mappa);
+    });
+    return () => {
+      annullato = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chiaviAttesa, db]);
+
+  const testoPulsantePrenota = () => {
+    if (!dataSelezionata || fasceSelezionate.length === 0) return t('aulaStudioPrenota', lang);
+    const orari = fasceSelezionate.map((f) => f.split('-')[0]).sort().join(', ');
+    return lang === 'ar'
+      ? `احجز ${nomeGiornoBreve(dataSelezionata)} ${giornoMese(dataSelezionata)} · ${numArabo(orari, lang)}`
+      : `Prenota ${nomeGiornoBreve(dataSelezionata)} ${giornoMese(dataSelezionata)} · ${orari}`;
+  };
+
+  const pallini = statoSanzioni?.pallini || 0;
+  const aulaCorrente = auleConsentite.find((a) => a.id === aulaId);
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ padding: 16 }}>
       <View style={styles.formWrap}>
-        <Text style={styles.titolo}>{t('aulaStudioTitoloSezione', lang)}</Text>
-
-        <View style={styles.tabRow}>
-          <TouchableOpacity style={[styles.tabBtn, scheda === 'prenota' && styles.tabBtnAttivo]} onPress={() => setScheda('prenota')}>
-            <Text style={[styles.tabBtnText, scheda === 'prenota' && styles.tabBtnTextAttivo]}>{t('aulaStudioSchedaPrenota', lang)}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={[styles.tabBtn, scheda === 'mie' && styles.tabBtnAttivo]} onPress={() => setScheda('mie')}>
-            <Text style={[styles.tabBtnText, scheda === 'mie' && styles.tabBtnTextAttivo]}>
-              {t('aulaStudioSchedaMiePrenotazioni', lang)} {miePrenotazioni.length > 0 ? `(${numArabo(miePrenotazioni.length, lang)})` : ''}
+        <View style={styles.rigaTitolo}>
+          <Text style={[styles.titolo, { marginBottom: 0, flex: 1 }]}>
+            {aulaCorrente ? nomeAulaStudio(aulaCorrente, lang) : t('aulaStudioTitoloSezione', lang)}
+          </Text>
+          {!!statoSanzioni && (
+            <Text style={[styles.testoPallini, pallini > 0 && { color: colors.danger }]}>
+              {lang === 'ar' ? `النقاط: ${numArabo(pallini, lang)} من ${numArabo(3, lang)}` : `Pallini: ${pallini} su 3`}
             </Text>
-          </TouchableOpacity>
+          )}
         </View>
 
-        {scheda === 'prenota' ? (
-          <View>
-            {prenotazioniSospese ? (
-              <View style={styles.bannerSospeso}>
-                <Text style={styles.bannerSospesoTitolo}>{t('aulaStudioPrenotazioniSospeseTitolo', lang)}</Text>
-                <Text style={styles.bannerSospesoTesto}>{t('aulaStudioPrenotazioniSospeseTesto', lang)}</Text>
-              </View>
-            ) : (
-              <>
-            <Text style={styles.etichetta}>{t('aulaStudioScegliAula', lang)}</Text>
-            {auleConsentite.length === 0 ? (
-              <Text style={styles.testoInfo}>
-                {lang === 'ar' ? 'لا توجد قاعة دراسة متاحة لنوع مدرستك بعد.' : 'Nessuna Aula Studio disponibile ancora per il tuo tipo di scuola.'}
-              </Text>
-            ) : (
-              <View style={styles.rigaAule}>
-                {auleConsentite.map((a) => (
-                  <TouchableOpacity key={a.id} style={[styles.chipAula, aulaId === a.id && styles.chipAulaAttiva]} onPress={() => setAulaId(a.id)}>
-                    <Text style={[styles.chipAulaText, aulaId === a.id && styles.chipAulaTextAttiva]}>{nomeAulaStudio(a, lang)}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            )}
-
-            {auleConsentite.length > 0 && (
-              <>
-                {giorniPrenotabili.length === 0 ? (
-                  <Text style={styles.testoInfo}>{t('aulaStudioNessunGiornoDisponibile', lang)}</Text>
-                ) : (
-                  <View style={styles.rigaCaselleScelta}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.etichetta}>{t('aulaStudioScegliGiorno', lang)}</Text>
-                      <TouchableOpacity style={styles.casellaScelta} onPress={() => setGiornoPopupAperto(true)}>
-                        <Text style={styles.casellaSceltaText}>{dataSelezionata ? dataArabo(dataSelezionata, lang) : '—'}</Text>
-                        <Text style={styles.casellaSceltaIcona}>📅</Text>
-                      </TouchableOpacity>
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.etichetta}>{t('aulaStudioFasceOrarie', lang)}</Text>
-                      <TouchableOpacity style={styles.casellaScelta} onPress={() => setFasciaPopupAperto(true)}>
-                        <Text style={styles.casellaSceltaText} numberOfLines={1}>
-                          {fasceSelezionate.length === 0
-                            ? '—'
-                            : fasceSelezionate.length === 1
-                            ? numArabo(fasceSelezionate[0], lang)
-                            : t('aulaStudioNFasceSelezionate', lang, numArabo(fasceSelezionate.length, lang))}
-                        </Text>
-                        <Text style={styles.casellaSceltaIcona}>▼</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                )}
-
-                <AulaStudioCalendarioPopup
-                  visible={giornoPopupAperto}
-                  onClose={() => setGiornoPopupAperto(false)}
-                  dataSelezionata={dataSelezionata}
-                  onSeleziona={(d) => setDataSelezionata(d)}
-                  giorniAttivi={giorniPrenotabili}
-                  colors={colors}
-                  lang={lang}
-                  titolo={t('aulaStudioScegliGiorno', lang)}
-                />
-
-                {statoSanzioni && statoSanzioni.blocco && (
-                  <View style={styles.bannerBloccato}>
-                    <Text style={styles.bannerBloccatoText}>{t('aulaStudioBloccoAttivoMessaggio', lang, numArabo(statoSanzioni.blocco.bloccatoFino, lang))}</Text>
-                  </View>
-                )}
-                {statoSanzioni && !statoSanzioni.blocco && statoSanzioni.pallini > 0 && (
-                  <View style={styles.bannerAvviso}>
-                    <Text style={styles.bannerAvvisoText}>
-                      {'🔴'.repeat(Math.min(statoSanzioni.pallini, 3))} {t('aulaStudioPalliniMessaggio', lang, numArabo(statoSanzioni.pallini, lang))}
-                    </Text>
-                  </View>
-                )}
-
-                <TouchableOpacity
-                  style={[styles.bottonePrimario, (inviando || !!statoSanzioni?.blocco || !dataSelezionata) && { opacity: 0.6 }]}
-                  onPress={inviaPrenotazione}
-                  disabled={inviando || !!statoSanzioni?.blocco || !dataSelezionata}
-                >
-                  {inviando ? <ActivityIndicator color={colors.primaryText} /> : <Text style={styles.bottonePrimarioText}>{t('aulaStudioPrenota', lang)}</Text>}
-                </TouchableOpacity>
-
-                {/* Popup: scelta fascia oraria (multi-selezione) */}
-                <Modal visible={fasciaPopupAperto} animationType="slide" transparent onRequestClose={() => setFasciaPopupAperto(false)}>
-                  <View style={styles.overlay}>
-                    <View style={styles.modalContentFixed}>
-                      <View style={styles.modalHeaderFixed}>
-                        <Text style={styles.modalTitle}>{t('aulaStudioFasceOrarie', lang)}</Text>
-                        <TouchableOpacity onPress={() => setFasciaPopupAperto(false)}>
-                          <Text style={styles.closeText}>✕</Text>
-                        </TouchableOpacity>
-                      </View>
-
-                      <View style={styles.rigaFasce}>
-                        {configAula.fasce.map((f) => {
-                          const fasciaStr = `${f.inizio}-${f.fine}`;
-                          const { liberi, inAttesa } = contaPostiFascia(fasciaStr);
-                          const passata = !!dataSelezionata && dataSelezionata === oggiIso() && fasciaGiaIniziata(dataSelezionata, f);
-                          const selezionata = fasceSelezionate.includes(fasciaStr);
-                          const piena = liberi <= 0;
-                          return (
-                            <TouchableOpacity
-                              key={fasciaStr}
-                              disabled={passata}
-                              style={[styles.chipFascia, selezionata && styles.chipFasciaAttiva, passata && styles.chipFasciaDisabilitata]}
-                              onPress={() => toggleFascia(fasciaStr)}
-                            >
-                              <Text style={[styles.chipFasciaOrario, selezionata && styles.chipFasciaTextAttiva]}>{numArabo(fasciaStr, lang)}</Text>
-                              <Text style={[styles.chipFasciaPosti, selezionata && styles.chipFasciaTextAttiva, piena && !selezionata && styles.chipFasciaPostiPieno]}>
-                                {passata ? t('aulaStudioFasciaGiaIniziata', lang) : piena ? t('aulaStudioListaAttesa', lang, numArabo(inAttesa, lang)) : t('aulaStudioPostiLiberi', lang, numArabo(liberi, lang))}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </View>
-
-                      <TouchableOpacity style={styles.bottonePrimario} onPress={() => setFasciaPopupAperto(false)}>
-                        <Text style={styles.bottonePrimarioText}>{t('fatto', lang) || 'Fatto'}</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                </Modal>
-              </>
-            )}
-              </>
-            )}
+        {auleConsentite.length > 1 && (
+          <View style={[styles.rigaAule, { marginBottom: 14 }]}>
+            {auleConsentite.map((a) => (
+              <TouchableOpacity key={a.id} style={[styles.chipAula, aulaId === a.id && styles.chipAulaAttiva]} onPress={() => setAulaId(a.id)}>
+                <Text style={[styles.chipAulaText, aulaId === a.id && styles.chipAulaTextAttiva]}>{nomeAulaStudio(a, lang)}</Text>
+              </TouchableOpacity>
+            ))}
           </View>
+        )}
+
+        {prossima && (
+          <View style={styles.bannerProssima}>
+            <Text style={styles.bannerProssimaEtichetta}>✓ {lang === 'ar' ? 'حجزك القادم' : 'La tua prossima prenotazione'}</Text>
+            <Text style={styles.bannerProssimaTesto}>
+              {dataArabo(prossima.data, lang)} · {numArabo(prossima.fascia, lang)}
+            </Text>
+          </View>
+        )}
+
+        {statoSanzioni && statoSanzioni.blocco && (
+          <View style={styles.bannerBloccato}>
+            <Text style={styles.bannerBloccatoText}>{t('aulaStudioBloccoAttivoMessaggio', lang, numArabo(statoSanzioni.blocco.bloccatoFino, lang))}</Text>
+          </View>
+        )}
+
+        {prenotazioniSospese ? (
+          <View style={styles.bannerSospeso}>
+            <Text style={styles.bannerSospesoTitolo}>{t('aulaStudioPrenotazioniSospeseTitolo', lang)}</Text>
+            <Text style={styles.bannerSospesoTesto}>{t('aulaStudioPrenotazioniSospeseTesto', lang)}</Text>
+          </View>
+        ) : auleConsentite.length === 0 ? (
+          <Text style={styles.testoInfo}>
+            {lang === 'ar' ? 'لا توجد قاعة دراسة متاحة لنوع مدرستك بعد.' : 'Nessuna Aula Studio disponibile ancora per il tuo tipo di scuola.'}
+          </Text>
+        ) : giorniPrenotabili.length === 0 ? (
+          <Text style={styles.testoInfo}>{t('aulaStudioNessunGiornoDisponibile', lang)}</Text>
         ) : (
           <View>
-            {miePrenotazioni.length === 0 ? (
-              <Text style={styles.testoInfo}>{t('aulaStudioNessunaPrenotazione', lang)}</Text>
-            ) : (
-              miePrenotazioni.map((p) => {
-                const fascia = { inizio: p.fascia.split('-')[0], fine: p.fascia.split('-')[1] };
-                const puoCancellare = !fasciaGiaIniziata(p.data, fascia);
-                const confermata = p.stato === 'Confermata';
-                // Ancora in lista d'attesa quando la fascia è già iniziata: il posto non si è liberato.
-                const postoNonOttenuto = !confermata && !puoCancellare;
+            <Text style={styles.passo}>{lang === 'ar' ? '١. اختر اليوم' : '1. Scegli il giorno'}</Text>
+            <View style={styles.rigaGiorni}>
+              {giorniVeloci.map((g) => {
+                const attivo = dataSelezionata === g;
                 return (
-                  <View key={p.id} style={styles.cardPrenotazione}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.cardPrenotazioneAula}>{nomeAulaStudio(aule.find((a) => a.id === p.aulaId), lang) || p.aulaNome}</Text>
-                      <Text style={styles.cardPrenotazioneDettaglio}>
-                        {dataArabo(p.data, lang)} · {numArabo(p.fascia, lang)}
-                      </Text>
-                      <View style={[styles.badgeStato, { backgroundColor: confermata ? colors.success : postoNonOttenuto ? colors.surfaceAlt : colors.warning }]}>
-                        <Text style={[styles.badgeStatoText, { color: confermata ? '#fff' : postoNonOttenuto ? colors.textMuted : colors.warningText }]}>
-                          {confermata
-                            ? t('aulaStudioStatoConfermata', lang)
-                            : postoNonOttenuto
-                            ? (lang === 'ar' ? 'لم يتوفر مقعد' : 'Posto non ottenuto')
-                            : t('aulaStudioStatoInAttesa', lang)}
-                        </Text>
-                      </View>
-                      {!confermata && !postoNonOttenuto && (
-                        <Text style={styles.cardPrenotazioneDettaglio}>
-                          {lang === 'ar'
-                            ? 'إذا انسحب أحد، ستأخذ مكانه وستصلك رسالة.'
-                            : 'Se qualcuno si ritira, il posto passa a te e ricevi un messaggio.'}
-                        </Text>
-                      )}
-                    </View>
-                    {puoCancellare ? (
-                      <TouchableOpacity style={styles.bottoneAnnulla} onPress={() => annullaPrenotazione(p)}>
-                        <Text style={styles.bottoneAnnullaText}>{t('cancella', lang) || 'Annulla'}</Text>
-                      </TouchableOpacity>
-                    ) : (
-                      <Text style={styles.testoFasciaIniziata}>{t('aulaStudioFasciaGiaIniziata', lang)}</Text>
-                    )}
-                  </View>
+                  <TouchableOpacity key={g} style={[styles.chipGiorno, attivo && styles.chipGiornoAttivo]} onPress={() => setDataSelezionata(g)}>
+                    <Text style={[styles.chipGiornoNome, attivo && styles.chipGiornoTestoAttivo]}>{nomeGiornoBreve(g)}</Text>
+                    <Text style={[styles.chipGiornoNumero, attivo && styles.chipGiornoTestoAttivo]}>{numArabo(parseInt(g.substring(8, 10), 10), lang)}</Text>
+                  </TouchableOpacity>
                 );
-              })
-            )}
+              })}
+              <TouchableOpacity
+                style={[styles.chipGiorno, styles.chipAltraData, dataFuoriVeloci && styles.chipGiornoAttivo]}
+                onPress={() => setGiornoPopupAperto(true)}
+              >
+                {dataFuoriVeloci && dataSelezionata ? (
+                  <>
+                    <Text style={[styles.chipGiornoNome, styles.chipGiornoTestoAttivo]}>{nomeGiornoBreve(dataSelezionata)}</Text>
+                    <Text style={[styles.chipGiornoNumero, styles.chipGiornoTestoAttivo]}>{giornoMese(dataSelezionata)}</Text>
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.chipGiornoNumero}>📅</Text>
+                    <Text style={styles.chipGiornoNome}>{lang === 'ar' ? 'تاريخ آخر' : 'Altra data'}</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+
+            <AulaStudioCalendarioPopup
+              visible={giornoPopupAperto}
+              onClose={() => setGiornoPopupAperto(false)}
+              dataSelezionata={dataSelezionata}
+              onSeleziona={(d) => setDataSelezionata(d)}
+              giorniAttivi={giorniPrenotabili}
+              colors={colors}
+              lang={lang}
+              titolo={t('aulaStudioScegliGiorno', lang)}
+            />
+
+            <Text style={styles.passo}>
+              {lang === 'ar' ? '٢. اختر الوقت' : "2. Scegli l'orario"}
+              <Text style={styles.passoNota}>{lang === 'ar' ? ' (يمكن أكثر من واحد)' : ' (anche più di uno)'}</Text>
+            </Text>
+            <View style={styles.listaFasce}>
+              {configAula.fasce.map((f, idx) => {
+                const fasciaStr = `${f.inizio}-${f.fine}`;
+                const { liberi, inAttesa } = contaPostiFascia(fasciaStr);
+                const passata = !!dataSelezionata && fasciaGiaIniziata(dataSelezionata, f);
+                const selezionata = fasceSelezionate.includes(fasciaStr);
+                const piena = liberi <= 0;
+                return (
+                  <TouchableOpacity
+                    key={fasciaStr}
+                    disabled={passata}
+                    style={[styles.rigaFascia, idx === configAula.fasce.length - 1 && { borderBottomWidth: 0 }, selezionata && styles.rigaFasciaAttiva]}
+                    onPress={() => toggleFascia(fasciaStr)}
+                  >
+                    <View style={[styles.casella, selezionata && styles.casellaAttiva, passata && { opacity: 0.4 }]}>
+                      {selezionata && <Text style={styles.casellaSpunta}>✓</Text>}
+                    </View>
+                    <Text style={[styles.rigaFasciaOrario, passata && { color: colors.textMuted }]}>{numArabo(fasciaStr, lang)}</Text>
+                    <Text
+                      style={[
+                        styles.rigaFasciaPosti,
+                        passata ? { color: colors.textMuted } : piena ? { color: colors.warning } : { color: colors.success },
+                      ]}
+                    >
+                      {passata
+                        ? t('aulaStudioFasciaGiaIniziata', lang)
+                        : piena
+                        ? lang === 'ar'
+                          ? `ممتلئ · ${numArabo(inAttesa, lang)} في الانتظار`
+                          : `Pieno · ${inAttesa} in attesa`
+                        : t('aulaStudioPostiLiberi', lang, numArabo(liberi, lang))}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <TouchableOpacity
+              style={[styles.bottonePrimario, (inviando || !!statoSanzioni?.blocco || !dataSelezionata || fasceSelezionate.length === 0) && { opacity: 0.6 }]}
+              onPress={inviaPrenotazione}
+              disabled={inviando || !!statoSanzioni?.blocco || !dataSelezionata}
+            >
+              {inviando ? <ActivityIndicator color={colors.primaryText} /> : <Text style={styles.bottonePrimarioText}>{testoPulsantePrenota()}</Text>}
+            </TouchableOpacity>
           </View>
+        )}
+
+        <Text style={[styles.passo, { marginTop: 26 }]}>{t('aulaStudioSchedaMiePrenotazioni', lang)}</Text>
+        {prenotazioniVisibili.length === 0 ? (
+          <Text style={styles.testoInfo}>{t('aulaStudioNessunaPrenotazione', lang)}</Text>
+        ) : (
+          prenotazioniVisibili.map((p) => {
+            const fascia = { inizio: p.fascia.split('-')[0], fine: p.fascia.split('-')[1] };
+            const puoCancellare = !fasciaGiaIniziata(p.data, fascia);
+            const confermata = p.stato === 'Confermata';
+            // Ancora in lista d'attesa quando la fascia è già iniziata: il posto non si è liberato.
+            const postoNonOttenuto = !confermata && !puoCancellare;
+            const pos = posizioni[p.id];
+            return (
+              <View key={p.id} style={styles.cardPrenotazione}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.cardPrenotazioneAula, postoNonOttenuto && { color: colors.textMuted }]}>
+                    {nomeGiornoBreve(p.data)} {giornoMese(p.data)} · {numArabo(p.fascia, lang)}
+                  </Text>
+                  {auleConsentite.length > 1 && (
+                    <Text style={styles.cardPrenotazioneDettaglio}>{nomeAulaStudio(aule.find((a) => a.id === p.aulaId), lang) || p.aulaNome}</Text>
+                  )}
+                  <View style={[styles.badgeStato, { backgroundColor: confermata ? colors.success : postoNonOttenuto ? colors.surfaceAlt : colors.warning }]}>
+                    <Text style={[styles.badgeStatoText, { color: confermata ? '#fff' : postoNonOttenuto ? colors.textMuted : colors.warningText }]}>
+                      {confermata
+                        ? t('aulaStudioStatoConfermata', lang)
+                        : postoNonOttenuto
+                        ? lang === 'ar'
+                          ? 'لم يتوفر مقعد'
+                          : 'Posto non ottenuto'
+                        : pos
+                        ? lang === 'ar'
+                          ? `في الانتظار · ترتيبك ${numArabo(pos, lang)}`
+                          : `In attesa · sei il ${pos}°`
+                        : t('aulaStudioStatoInAttesa', lang)}
+                    </Text>
+                  </View>
+                  {!confermata && !postoNonOttenuto && (
+                    <Text style={styles.cardPrenotazioneDettaglio}>
+                      {lang === 'ar' ? 'إذا انسحب أحد، ستأخذ مكانه وستصلك رسالة.' : 'Se qualcuno si ritira, il posto passa a te e ricevi un messaggio.'}
+                    </Text>
+                  )}
+                </View>
+                {puoCancellare && (
+                  <TouchableOpacity style={styles.bottoneAnnulla} onPress={() => annullaPrenotazione(p)}>
+                    <Text style={styles.bottoneAnnullaText}>{t('cancella', lang) || 'Annulla'}</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            );
+          })
         )}
       </View>
     </ScrollView>
@@ -545,4 +595,37 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     bottoneAnnulla: { borderWidth: 1, borderColor: colors.danger, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 12 },
     bottoneAnnullaText: { color: colors.danger, fontWeight: '700' },
     testoFasciaIniziata: { color: colors.textMuted, fontSize: 11, maxWidth: 90, textAlign: 'right' },
+    // ---- Pagina unica (giorno → orario → Prenota → Le mie prenotazioni) ----
+    rigaTitolo: { flexDirection: 'row', alignItems: 'center', marginBottom: 14, gap: 8 },
+    testoPallini: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
+    bannerProssima: { backgroundColor: colors.success, borderRadius: 12, paddingVertical: 10, paddingHorizontal: 14, marginBottom: 14 },
+    bannerProssimaEtichetta: { color: '#fff', fontSize: 12, opacity: 0.9 },
+    bannerProssimaTesto: { color: '#fff', fontSize: 15, fontWeight: '700', marginTop: 2 },
+    passo: { color: colors.textMain, fontWeight: '700', fontSize: 15, marginTop: 16, marginBottom: 8 },
+    passoNota: { color: colors.textMuted, fontWeight: '400', fontSize: 13 },
+    rigaGiorni: { flexDirection: 'row', gap: 6 },
+    chipGiorno: {
+      flex: 1,
+      minWidth: 52,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 8,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+    chipAltraData: { flex: 1.3, borderStyle: 'dashed' },
+    chipGiornoAttivo: { backgroundColor: colors.primary, borderColor: colors.primary, borderStyle: 'solid' },
+    chipGiornoNome: { color: colors.textMuted, fontSize: 11, fontWeight: '600' },
+    chipGiornoNumero: { color: colors.textMain, fontSize: 16, fontWeight: '700', marginTop: 2 },
+    chipGiornoTestoAttivo: { color: colors.primaryText },
+    listaFasce: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface, overflow: 'hidden' },
+    rigaFascia: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, paddingHorizontal: 12, borderBottomWidth: 1, borderColor: colors.border, gap: 10 },
+    rigaFasciaAttiva: { backgroundColor: colors.surfaceAlt },
+    casella: { width: 20, height: 20, borderRadius: 5, borderWidth: 2, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+    casellaAttiva: { backgroundColor: colors.primary, borderColor: colors.primary },
+    casellaSpunta: { color: colors.primaryText, fontSize: 12, fontWeight: '800' },
+    rigaFasciaOrario: { color: colors.textMain, fontWeight: '700', fontSize: 14, flex: 1 },
+    rigaFasciaPosti: { fontSize: 12, fontWeight: '600' },
   });

@@ -611,6 +611,27 @@ export async function avvisaPromossiAulaStudio(db: Firestore, promossi: Prenotaz
   );
 }
 
+/** Posizione (1 = il primo) di una prenotazione "In attesa" nella lista d'attesa della sua aula/giorno/fascia. */
+export async function posizioneListaAttesa(
+  db: Firestore,
+  p: { id: string; aulaId: string; data: string; fascia: string }
+): Promise<number | null> {
+  const snap = await getDocs(
+    query(
+      collection(db, COLLEZIONI_AULA_STUDIO.PRENOTAZIONI),
+      where('aulaId', '==', p.aulaId),
+      where('data', '==', p.data),
+      where('fascia', '==', p.fascia),
+      where('stato', '==', 'In attesa')
+    )
+  );
+  const ordinati = snap.docs
+    .map((d) => ({ id: d.id, ts: (d.data() as any).timestampCreazione ?? 0 }))
+    .sort((a, b) => a.ts - b.ts);
+  const indice = ordinati.findIndex((x) => x.id === p.id);
+  return indice >= 0 ? indice + 1 : null;
+}
+
 /** Aggiorna lo stato di presenza (appello) di una prenotazione. */
 export async function aggiornaStatoPresenza(
   db: Firestore,
