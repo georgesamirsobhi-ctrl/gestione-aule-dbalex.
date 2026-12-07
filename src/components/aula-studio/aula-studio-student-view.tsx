@@ -11,6 +11,7 @@ import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, TouchableOpacit
 import AulaStudioCalendarioPopup from './aula-studio-calendario-popup';
 import { TIPI_REGISTRO_AULA_STUDIO } from './aula-studio-constants';
 import {
+  avvisaPromossiAulaStudio,
   cancellaPrenotazioneAulaStudio,
   contaPalliniSemestre,
   creaPrenotazioneAulaStudio,
@@ -237,13 +238,7 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
           TIPI_REGISTRO_AULA_STUDIO.PROMOZIONE_WAITLIST,
           `${promosso.aulaNome} il ${promosso.data} fascia ${promosso.fascia} — ${promosso.nome} ${promosso.cognome} promosso/a da lista d'attesa`
         );
-        if (promosso.utenteUid) {
-          const titolo = t('aulaStudioNotificaPromossoTitolo', lang);
-          const corpo = t('aulaStudioNotificaPromossoCorpo', lang, promosso.aulaNome, promosso.data, promosso.fascia);
-          await inviaNotificaConPreferenza(promosso.utenteUid, 'esito_prenotazione', titolo, corpo, {
-            tipo: 'aula_studio_promozione',
-          });
-        }
+        await avvisaPromossiAulaStudio(db, [promosso]);
       }
     } catch (e: any) {
       mostraAlert(t('errore', lang), e?.message || t('aulaStudioErroreGenerico', lang));
@@ -405,6 +400,8 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
                 const fascia = { inizio: p.fascia.split('-')[0], fine: p.fascia.split('-')[1] };
                 const puoCancellare = !fasciaGiaIniziata(p.data, fascia);
                 const confermata = p.stato === 'Confermata';
+                // Ancora in lista d'attesa quando la fascia è già iniziata: il posto non si è liberato.
+                const postoNonOttenuto = !confermata && !puoCancellare;
                 return (
                   <View key={p.id} style={styles.cardPrenotazione}>
                     <View style={{ flex: 1 }}>
@@ -412,11 +409,22 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
                       <Text style={styles.cardPrenotazioneDettaglio}>
                         {dataArabo(p.data, lang)} · {numArabo(p.fascia, lang)}
                       </Text>
-                      <View style={[styles.badgeStato, { backgroundColor: confermata ? colors.success : colors.warning }]}>
-                        <Text style={[styles.badgeStatoText, { color: confermata ? '#fff' : colors.warningText }]}>
-                          {confermata ? t('aulaStudioStatoConfermata', lang) : t('aulaStudioStatoInAttesa', lang)}
+                      <View style={[styles.badgeStato, { backgroundColor: confermata ? colors.success : postoNonOttenuto ? colors.surfaceAlt : colors.warning }]}>
+                        <Text style={[styles.badgeStatoText, { color: confermata ? '#fff' : postoNonOttenuto ? colors.textMuted : colors.warningText }]}>
+                          {confermata
+                            ? t('aulaStudioStatoConfermata', lang)
+                            : postoNonOttenuto
+                            ? (lang === 'ar' ? 'لم يتوفر مقعد' : 'Posto non ottenuto')
+                            : t('aulaStudioStatoInAttesa', lang)}
                         </Text>
                       </View>
+                      {!confermata && !postoNonOttenuto && (
+                        <Text style={styles.cardPrenotazioneDettaglio}>
+                          {lang === 'ar'
+                            ? 'إذا انسحب أحد، ستأخذ مكانه وستصلك رسالة.'
+                            : 'Se qualcuno si ritira, il posto passa a te e ricevi un messaggio.'}
+                        </Text>
+                      )}
                     </View>
                     {puoCancellare ? (
                       <TouchableOpacity style={styles.bottoneAnnulla} onPress={() => annullaPrenotazione(p)}>

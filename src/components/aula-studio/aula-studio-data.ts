@@ -27,6 +27,8 @@ import {
   AulaStudioConfig,
   AulaStudioPrenotazioniAttive,
   calcolaSemestreCorrente,
+  fasciaGiaIniziata,
+  parseFasciaStringa,
 } from './aula-studio-utils';
 import { AULA_STUDIO_CONFIG_GENERALE_ID, AULE_STUDIO_SEED, COLLEZIONI_AULA_STUDIO } from './aula-studio-constants';
 import { AulaStudioConfigPerAula, BloccoAulaStudio, PrenotazioneAulaStudio, SanzioneAulaStudio } from './aula-studio-types';
@@ -172,6 +174,16 @@ export async function salvaAulaStudioConfig(
     }
     throw err;
   });
+  // Se i posti sono aumentati, chi era in lista d'attesa entra subito (e viene avvisato).
+  // Un errore qui non deve far fallire il salvataggio delle impostazioni.
+  if (config.posti > 0) {
+    try {
+      const promossi = await promuoviListaAttesaAula(db, aulaId, config.posti);
+      if (promossi.length > 0) await avvisaPromossiAulaStudio(db, promossi);
+    } catch (e) {
+      console.warn('Promozione lista d\'attesa dopo modifica posti non riuscita:', e);
+    }
+  }
 }
 
 /**
@@ -497,6 +509,106 @@ export async function cancellaPrenotazioneAulaStudio(
         }
       : null;
   });
+}
+
+/**
+ * Promuove dalla lista d'attesa quanti studenti ci stanno nei posti liberi, per
+ * tutte le fasce non ancora iniziate di un'aula (es. dopo che il responsabile ha
+ * AUMENTATO i posti). Ogni promozione è una transazione: rilegge contatore e
+ * candidato, quindi resta corretta anche con prenotazioni/cancellazioni in corso.
+ */
+export async function promuoviListaAttesaAula(
+  db: Firestore,
+  aulaId: string,
+  postiTotali: number
+): Promise<PrenotazionePromossa[]> {
+  const snap = await getDocs(
+    query(
+      collection(db, COLLEZIONI_AULA_STUDIO.PRENOTAZIONI),
+      where('aulaId', '==', aulaId),
+      where('stato', '==', 'In attesa')
+    )
+  );
+  const gruppi: Record<string, any[]> = {};
+  snap.docs.forEach((d) => {
+    const p: any = { id: d.id, ref: d.ref, ...d.data() };
+    const f = parseFasciaStringa(p.fascia);
+    if (!f || fasciaGiaIniziata(p.data, f)) return;
+    const k = `${p.data}__${p.fascia}`;
+    (gruppi[k] = gruppi[k] || []).push(p);
+  });
+
+  const promossi: PrenotazionePromossa[] = [];
+  for (const lista of Object.values(gruppi)) {
+    lista.sort((a, b) => (a.timestampCreazione ?? 0) - (b.timestampCreazione ?? 0));
+    for (const cand of lista) {
+      const contatoreRef = doc(db, COLLEZIONI_AULA_STUDIO.CONTATORI, chiaveContatorePosti(aulaId, cand.data, cand.fascia));
+      const esito = await runTransaction(db, async (tx) => {
+        const contSnap = await tx.get(contatoreRef);
+        const candSnap = await tx.get(cand.ref);
+        const confermate = contSnap.exists() ? (contSnap.data().confermate as number) || 0 : 0;
+        if (confermate >= postiTotali) return 'pieno';
+        if (!candSnap.exists() || (candSnap.data() as any).stato !== 'In attesa') return 'saltato';
+        tx.update(cand.ref, { stato: 'Confermata' });
+        tx.set(contatoreRef, { confermate: confermate + 1 }, { merge: true });
+        return 'promosso';
+      });
+      if (esito === 'pieno') break;
+      if (esito === 'promosso') {
+        promossi.push({
+          id: cand.id,
+          utenteUid: cand.utenteUid ?? null,
+          nome: cand.nome,
+          cognome: cand.cognome,
+          aulaNome: cand.aulaNome,
+          data: cand.data,
+          fascia: cand.fascia,
+        });
+      }
+    }
+  }
+  return promossi;
+}
+
+/**
+ * Avvisa (notifica nell'app + notifica push) gli studenti appena passati dalla
+ * lista d'attesa a "Confermata". Messaggio semplice, in italiano e in arabo,
+ * indipendente dalla lingua di chi ha causato la promozione.
+ */
+export async function avvisaPromossiAulaStudio(db: Firestore, promossi: PrenotazionePromossa[]): Promise<void> {
+  await Promise.all(
+    promossi.map(async (p) => {
+      if (!p.utenteUid) return;
+      try {
+        const utenteSnap = await getDoc(doc(db, 'users', p.utenteUid));
+        const utente: any = utenteSnap.exists() ? utenteSnap.data() : {};
+        if ((utente.notifichePrefs || {}).esito_prenotazione === false) return;
+        const [aa, mm, gg] = String(p.data).split('-');
+        const dataLeggibile = gg && mm && aa ? `${gg}/${mm}/${aa}` : p.data;
+        const titolo = '✅ Hai il posto in Aula Studio! / ✅ لديك مقعد في قاعة الدراسة!';
+        const corpo =
+          `Si è liberato un posto e ora è tuo: ${p.aulaNome}, ${dataLeggibile}, ore ${p.fascia}. Ti aspettiamo!` +
+          `\nتوفّر مقعد وأصبح لك: ${p.aulaNome}، ${dataLeggibile}، الساعة ${p.fascia}. ننتظرك!`;
+        await addDoc(collection(db, 'notifiche'), {
+          utenteId: p.utenteUid,
+          titolo,
+          corpo,
+          letta: false,
+          createdAt: new Date().toISOString(),
+          tipo: 'aula_studio_promozione',
+        });
+        if (utente.pushToken) {
+          await fetch('https://exp.host/--/api/v2/push/send', {
+            method: 'POST',
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ to: utente.pushToken, title: titolo, body: corpo, sound: 'default' }),
+          }).catch(() => {});
+        }
+      } catch (e) {
+        console.warn('Avviso promozione Aula Studio non inviato:', e);
+      }
+    })
+  );
 }
 
 /** Aggiorna lo stato di presenza (appello) di una prenotazione. */

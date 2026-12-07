@@ -30,6 +30,7 @@ import {
   aggiungiManualmenteAulaStudio,
   aggiungiPallinoRosso,
   assegnaTurno,
+  avvisaPromossiAulaStudio,
   cancellaPrenotazioneAulaStudio,
   confermaTurno,
   creaBloccoAulaStudio,
@@ -411,7 +412,15 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
           timestamp: Date.now(),
         });
       } else if (azione === AZIONI_TERZO_PALLINO.RIFIUTA) {
-        await cancellaPrenotazioneAulaStudio(db, p.id);
+        // Il posto liberato va al primo in lista d'attesa: avvisarlo, come quando si ritira uno studente.
+        const promosso = await cancellaPrenotazioneAulaStudio(db, p.id);
+        if (promosso) {
+          await registraAttivita(
+            TIPI_REGISTRO_AULA_STUDIO.PROMOZIONE_WAITLIST,
+            `${promosso.aulaNome} il ${promosso.data} fascia ${promosso.fascia} — ${promosso.nome} ${promosso.cognome} promosso/a da lista d'attesa`
+          );
+          await avvisaPromossiAulaStudio(db, [promosso]);
+        }
       }
       // ALTRA_POSSIBILITA: nessun blocco attivo (rimosso sopra se presente), solo registro attività.
       await registraAttivita(
