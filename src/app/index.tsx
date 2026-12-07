@@ -4279,6 +4279,32 @@ export default function App() {
       mostraAlert(t('errore', lang), e.message);
     }
   };
+  // ---- Voci della Home: chi le vede ----
+  // Ordine di decisione: 1) eccezione sul singolo utente (permessi speciali, chiave vedeSezione_<id>);
+  // 2) chi gestisce quella voce la vede sempre; 3) regola del ruolo (Impostazioni → Aule); 4) visibile.
+  const chiaveVisibilitaSezione = (sez: any) => `vedeSezione_${sez.id}`;
+  const visibilitaSezioneDaRuolo = (role: string, sez: any) => {
+    if ((role === 'studente' || role === 'utente') && sez.nascostaStudenti === true) return false;
+    if (role === 'insegnante' && sez.nascostaInsegnanti === true) return false;
+    return true;
+  };
+  const gestisceSezioneDaRuolo = (role: string, sez: any) =>
+    sez.speciale === 'aulaStudio' ? puoGestireAulaStudio(role) : puoGestireAule(role) || puoApprovarePrenotazioni(role);
+  const visibilitaSezioneDefaultRuolo = (role: string, sez: any) => gestisceSezioneDaRuolo(role, sez) || visibilitaSezioneDaRuolo(role, sez);
+
+  // Valori "di base" di un ruolo per la schermata Permessi speciali, letti dalla tabella dei permessi
+  // (così un permesso nuovo aggiunto alla tabella non viene più letto/salvato male).
+  const permessiBaseDiRuolo = (role: string) => {
+    const base: Record<string, boolean> = {};
+    RIGHE_TABELLA_PERMESSI.forEach((riga) => {
+      base[riga.permessoKey] = !!riga.defaultFn(role);
+    });
+    sezioniLista.forEach((sez) => {
+      base[chiaveVisibilitaSezione(sez)] = visibilitaSezioneDefaultRuolo(role, sez);
+    });
+    return base;
+  };
+
   const togglePermesso = (key) => {
     setPermessiModifica(prev => ({
       ...prev,
@@ -4294,24 +4320,7 @@ export default function App() {
     
     try {
       // Valori di default in base al ruolo
-      const defaults = {
-        puoGestireAule: puoGestireAule(utentePermessiTarget.role),
-        puoApprovarePrenotazioni: puoApprovarePrenotazioni(utentePermessiTarget.role),
-        puoGestireManutenzione: puoGestireManutenzione(utentePermessiTarget.role),
-        puoGestireUtenti: puoGestireUtenti(utentePermessiTarget.role),
-        puoGestireDominiEmail: puoGestireDominiEmail(utentePermessiTarget.role),
-        puoGestireBlocchi: puoGestireUtenti(utentePermessiTarget.role),
-        puoResettareDati: puoResettareDati(utentePermessiTarget.role),
-        puoEsportareUtentiPrenotazioni: puoEsportareUtentiPrenotazioni(utentePermessiTarget.role),
-        puoEsportarePrenotazioniSegnalazioni: puoEsportarePrenotazioniSegnalazioni(utentePermessiTarget.role),
-        puoVedereRegistroAttivita: puoVedereRegistroAttivita(utentePermessiTarget.role),
-        // NUOVI PERMESSI
-        puoVedereProfili: puoVedereProfili(utentePermessiTarget.role),
-        puoModificareProfili: puoModificareProfili(utentePermessiTarget.role),
-        puoGestireClassi: puoGestireClassi(utentePermessiTarget.role),
-        puoCreareRuoliPersonalizzati: puoCreareRuoliPersonalizzati(utentePermessiTarget.role),
-        puoAssegnarePermessiRuoliPersonalizzati: puoAssegnarePermessiRuoliPersonalizzati(utentePermessiTarget.role)
-      };
+      const defaults = permessiBaseDiRuolo(utentePermessiTarget.role);
 
       const overrides = {};
       Object.keys(permessiModifica).forEach(key => {
@@ -4409,6 +4418,21 @@ export default function App() {
   const canCreareRuoliPersonalizzati = haPermesso(currentUserData, 'puoCreareRuoliPersonalizzati', puoCreareRuoliPersonalizzati);
   const canAssegnarePermessiRuoliPersonalizzati = haPermesso(currentUserData, 'puoAssegnarePermessiRuoliPersonalizzati', puoAssegnarePermessiRuoliPersonalizzati);
   const canGestireAulaStudio = haPermesso(currentUserData, 'puoGestireAulaStudio', puoGestireAulaStudio);
+
+  const puoVedereSezione = (utente: any, sez: any) => {
+    if (!utente || !sez) return false;
+    const eccezione = utente.permessiSovrascritti?.[chiaveVisibilitaSezione(sez)];
+    if (eccezione !== undefined && eccezione !== null) return eccezione === true;
+    const gestisce =
+      sez.speciale === 'aulaStudio'
+        ? haPermesso(utente, 'puoGestireAulaStudio', puoGestireAulaStudio)
+        : haPermesso(utente, 'puoGestireAule', puoGestireAule) || haPermesso(utente, 'puoApprovarePrenotazioni', puoApprovarePrenotazioni);
+    return gestisce || visibilitaSezioneDaRuolo(utente.role, sez);
+  };
+  const sezioneAulaStudioHome = sezioniLista.find((x) => x.speciale === 'aulaStudio');
+  const vedeAulaStudio = !sezioneAulaStudioHome || puoVedereSezione(currentUserData, sezioneAulaStudioHome);
+  const sezioneSelezionataDoc = sezioniLista.find((x) => x.nome === sezioneSelezionata);
+  const vedeSezioneSelezionata = !sezioneSelezionataDoc || puoVedereSezione(currentUserData, sezioneSelezionataDoc);
   const canConfermareInsegnanti = haPermesso(currentUserData, 'puoConfermareInsegnanti', puoConfermareInsegnanti);
   const richiesteInsegnanteInAttesa = utentiLista.filter((u) => u.richiestaInsegnante === 'in attesa' && ['utente', 'studente'].includes(u.role || 'utente'));
   const canGestireManuali = haPermesso(currentUserData, 'puoGestireManuali', puoGestireManuali) && Platform.OS === 'web';
@@ -5128,12 +5152,7 @@ export default function App() {
             )}
             <View style={styles.cardGrid}>
               {sezioniLista
-                .filter((sez) => {
-                  // Studenti (e chi non ha ancora un ruolo) e insegnanti vedono solo le voci non nascoste per loro.
-                  if ((userRole === 'studente' || userRole === 'utente') && sez.nascostaStudenti === true) return false;
-                  if (userRole === 'insegnante' && sez.nascostaInsegnanti === true) return false;
-                  return true;
-                })
+                .filter((sez) => puoVedereSezione(currentUserData, sez))
                 .map((sez) => {
                 const isAulaStudio = sez.speciale === 'aulaStudio';
                 return (
@@ -5164,7 +5183,12 @@ export default function App() {
         )}
 
         {/* ------ VISTA AULE ------ */}
-        {vistaAttiva === 'aule' && sezioneSelezionata && (
+        {vistaAttiva === 'aule' && sezioneSelezionata && !vedeSezioneSelezionata && (
+          <ScrollView contentContainerStyle={styles.bodyContent}>
+            <Text style={styles.infoText}>{lang === 'ar' ? 'هذا القسم غير متاح لحسابك.' : 'Questa sezione non è disponibile per il tuo account.'}</Text>
+          </ScrollView>
+        )}
+        {vistaAttiva === 'aule' && sezioneSelezionata && vedeSezioneSelezionata && (
           <ScrollView contentContainerStyle={styles.bodyContent}>
             <View style={styles.sectionTitleRow}>
               <Text style={styles.sectionHeaderTitle}>{risolviNomeSezione(sezioneSelezionata, lang)}</Text>
@@ -5338,7 +5362,12 @@ export default function App() {
         })()}
 
         {/* ------ VISTA AULA STUDIO ------ */}
-        {vistaAttiva === 'aulaStudio' && (
+        {vistaAttiva === 'aulaStudio' && !vedeAulaStudio && (
+          <ScrollView contentContainerStyle={styles.bodyContent}>
+            <Text style={styles.infoText}>{lang === 'ar' ? 'هذا القسم غير متاح لحسابك.' : 'Questa sezione non è disponibile per il tuo account.'}</Text>
+          </ScrollView>
+        )}
+        {vistaAttiva === 'aulaStudio' && vedeAulaStudio && (
           canGestireAulaStudio ? (
             <AulaStudioResponsabileView
               db={db}
@@ -7593,25 +7622,7 @@ export default function App() {
                                   style={[styles.smallEditBtn, { backgroundColor: hasOverrides ? colors.success : colors.primary }]}
                                   onPress={() => {
                                     setUtentePermessiTarget(u);
-                                    const basePermessi = {
-                                      puoGestireAule: puoGestireAule(u.role),
-                                      puoApprovarePrenotazioni: puoApprovarePrenotazioni(u.role),
-                                      puoGestireManutenzione: puoGestireManutenzione(u.role),
-                                      puoGestireUtenti: puoGestireUtenti(u.role),
-                                      puoGestireDominiEmail: puoGestireDominiEmail(u.role),
-                                      puoGestireBlocchi: puoGestireUtenti(u.role),
-                                      puoResettareDati: puoResettareDati(u.role),
-                                      puoEsportareUtentiPrenotazioni: puoEsportareUtentiPrenotazioni(u.role),
-                                      puoEsportarePrenotazioniSegnalazioni: puoEsportarePrenotazioniSegnalazioni(u.role),
-                                      puoVedereRegistroAttivita: puoVedereRegistroAttivita(u.role),
-                                      // Nuovi permessi
-                                      puoVedereProfili: puoVedereProfili(u.role),
-                                      puoModificareProfili: puoModificareProfili(u.role),
-                                      puoGestireClassi: puoGestireClassi(u.role),
-                                      puoCreareRuoliPersonalizzati: puoCreareRuoliPersonalizzati(u.role),
-                                      puoAssegnarePermessiRuoliPersonalizzati: puoAssegnarePermessiRuoliPersonalizzati(u.role),
-                                      puoGestireAulaStudio: puoGestireAulaStudio(u.role)
-                                    };
+                                    const basePermessi = permessiBaseDiRuolo(u.role);
                                     const overrides = u.permessiSovrascritti || {};
                                     setPermessiModifica({ ...basePermessi, ...overrides });
                                   }}
@@ -7658,25 +7669,7 @@ export default function App() {
                                     style={[styles.smallEditBtn, { backgroundColor: hasOverrides ? colors.success : colors.primary, alignSelf: isRTL ? 'flex-end' : 'flex-start', marginTop: 8 }]}
                                     onPress={() => {
                                       setUtentePermessiTarget(u);
-                                      const basePermessi = {
-                                        puoGestireAule: puoGestireAule(u.role),
-                                        puoApprovarePrenotazioni: puoApprovarePrenotazioni(u.role),
-                                        puoGestireManutenzione: puoGestireManutenzione(u.role),
-                                        puoGestireUtenti: puoGestireUtenti(u.role),
-                                        puoGestireDominiEmail: puoGestireDominiEmail(u.role),
-                                        puoGestireBlocchi: puoGestireUtenti(u.role),
-                                        puoResettareDati: puoResettareDati(u.role),
-                                        puoEsportareUtentiPrenotazioni: puoEsportareUtentiPrenotazioni(u.role),
-                                        puoEsportarePrenotazioniSegnalazioni: puoEsportarePrenotazioniSegnalazioni(u.role),
-                                        puoVedereRegistroAttivita: puoVedereRegistroAttivita(u.role),
-                                        // Nuovi permessi
-                                        puoVedereProfili: puoVedereProfili(u.role),
-                                        puoModificareProfili: puoModificareProfili(u.role),
-                                        puoGestireClassi: puoGestireClassi(u.role),
-                                        puoCreareRuoliPersonalizzati: puoCreareRuoliPersonalizzati(u.role),
-                                        puoAssegnarePermessiRuoliPersonalizzati: puoAssegnarePermessiRuoliPersonalizzati(u.role),
-                                        puoGestireAulaStudio: puoGestireAulaStudio(u.role)
-                                      };
+                                      const basePermessi = permessiBaseDiRuolo(u.role);
                                       const overrides = u.permessiSovrascritti || {};
                                       setPermessiModifica({ ...basePermessi, ...overrides });
                                     }}
@@ -8698,6 +8691,38 @@ export default function App() {
                         );
                       });
                     })()}
+                    {sezioniLista.length > 0 && (
+                      <View>
+                        <View style={styles.permTableCategoriaRow}>
+                          <Text style={styles.permTableCategoriaText}>{lang === 'ar' ? 'عناصر الصفحة الرئيسية' : 'Voci della Home'}</Text>
+                        </View>
+                        {sezioniLista.map((sez, i) => {
+                          const chiave = chiaveVisibilitaSezione(sez);
+                          const value = permessiModifica[chiave] === true;
+                          const defaultValue = visibilitaSezioneDefaultRuolo(utentePermessiTarget.role, sez);
+                          const isOverride = value !== defaultValue;
+                          return (
+                            <TouchableOpacity key={chiave} style={[styles.permTableRow, i % 2 === 1 && styles.tableRowAlt]} onPress={() => togglePermesso(chiave)}>
+                              <View style={{ flexShrink: 1, flexDirection: isRTL ? 'row-reverse' : 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingLeft: isRTL ? 8 : 0, paddingRight: isRTL ? 0 : 8 }}>
+                                <Text style={styles.permTableCellLabel}>
+                                  {(lang === 'ar' ? 'يرى: ' : 'Vede: ') + risolviNomeSezione(sez.nome, lang)}
+                                </Text>
+                                {isOverride && (
+                                  <View style={styles.permessoBadgeOverride}>
+                                    <Text style={styles.permessoBadgeOverrideText}>{lang === 'ar' ? 'مخصّص' : 'Personalizzato'}</Text>
+                                  </View>
+                                )}
+                                <View style={[styles.permTableCellToggle, { flex: 0 }]}>
+                                  <View style={[styles.checkboxBox, value && styles.checkboxBoxChecked]}>
+                                    {value && <Text style={styles.checkboxCheckmark}>✓</Text>}
+                                  </View>
+                                </View>
+                              </View>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    )}
                   </View>
                 </ScrollView>
                 <View style={styles.modalFooterFixed}>
