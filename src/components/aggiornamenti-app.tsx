@@ -13,8 +13,8 @@
 //    (documento Firestore configurazione/app). Chi ha una versione più vecchia
 //    vede una barra con il pulsante per scaricarla.
 // ============================================================================
-import { useEffect, useState } from 'react';
-import { AppState, Linking, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ActivityIndicator, AppState, Linking, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import Constants from 'expo-constants';
 import * as Updates from 'expo-updates';
 import { doc, getDoc, setDoc, type Firestore } from 'firebase/firestore';
@@ -43,6 +43,67 @@ interface DatiVersioneApp {
 }
 
 type Lingua = 'it' | 'ar';
+
+// ---------------------------------------------------------------------------
+// Aggiornamento all'apertura: prima di mostrare l'app (anche la schermata di
+// accesso e il completamento profilo) controlla se c'è un aggiornamento e, se
+// c'è, lo applica subito. Così chi ha appena installato l'APK non resta con la
+// versione vecchia fino alla seconda apertura. Al massimo ATTESA_MASSIMA_MS:
+// senza rete o se il server è lento l'app parte normalmente.
+// ---------------------------------------------------------------------------
+
+const ATTESA_MASSIMA_MS = 8000;
+
+export function AvvioConAggiornamento({ children }: { children: ReactNode }) {
+  const daControllare = Platform.OS !== 'web' && Updates.isEnabled && !__DEV__;
+  const [pronto, setPronto] = useState(!daControllare);
+
+  useEffect(() => {
+    if (!daControllare) return;
+    let finito = false;
+    const vaiAvanti = () => {
+      if (!finito) {
+        finito = true;
+        setPronto(true);
+      }
+    };
+    const timer = setTimeout(vaiAvanti, ATTESA_MASSIMA_MS);
+    (async () => {
+      try {
+        const controllo = await Updates.checkForUpdateAsync();
+        if (finito || !controllo.isAvailable) return vaiAvanti();
+        const scaricato = await Updates.fetchUpdateAsync();
+        if (finito) return; // tempo scaduto: l'app è già partita, la barra "Aggiorna ora" farà il resto
+        if (scaricato.isNew) {
+          finito = true;
+          await Updates.reloadAsync();
+          return;
+        }
+        vaiAvanti();
+      } catch (e) {
+        vaiAvanti();
+      }
+    })();
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (!pronto) {
+    return (
+      <View style={stiliAvvio.schermata}>
+        <ActivityIndicator size="large" color="#D4A62A" />
+        <Text style={stiliAvvio.testo}>Sto aggiornando l&apos;app…</Text>
+        <Text style={stiliAvvio.testo}>جارٍ تحديث التطبيق…</Text>
+      </View>
+    );
+  }
+  return <>{children}</>;
+}
+
+const stiliAvvio = StyleSheet.create({
+  schermata: { flex: 1, backgroundColor: '#111827', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24 },
+  testo: { color: '#F8FAFC', fontSize: 15, textAlign: 'center' },
+});
 
 // ---------------------------------------------------------------------------
 // Barra in cima alla schermata principale

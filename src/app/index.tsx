@@ -4505,6 +4505,7 @@ export default function App() {
     return (
       <SafeAreaView style={[styles.container, isRTL && { direction: 'rtl' }]}>
         <StatusBar barStyle={Platform.OS === 'android' ? (isDarkMode ? 'light-content' : 'dark-content') : 'light-content'} />
+        <BarraAggiornamentiApp db={db} lang={lang as any} colors={colors as any} />
         <ImageBackground
           source={Platform.OS === 'web' ? SFONDO_LOGIN : undefined}
           resizeMode="cover"
@@ -4636,6 +4637,7 @@ export default function App() {
     return (
       <SafeAreaView style={[styles.container, isRTL && { direction: 'rtl' }]}>
         <StatusBar barStyle={isDarkMode ? "light-content" : "dark-content"} />
+        <BarraAggiornamentiApp db={db} lang={lang as any} colors={colors as any} />
         <View style={styles.authBox}>
           <View style={styles.authTopBar}>
             <TouchableOpacity style={styles.langBtnHeader} onPress={() => setIsDarkMode(!isDarkMode)}>
@@ -4677,6 +4679,7 @@ export default function App() {
     return (
       <SafeAreaView style={[styles.container, isRTL && { direction: 'rtl' }]}>
         <StatusBar barStyle={isDarkMode ? "light-content" : "dark-content"} />
+        <BarraAggiornamentiApp db={db} lang={lang as any} colors={colors as any} />
         <View style={styles.authBox}>
           <View style={styles.authTopBar}>
             <TouchableOpacity style={styles.langBtnHeader} onPress={() => setIsDarkMode(!isDarkMode)}>
