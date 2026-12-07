@@ -3285,6 +3285,21 @@ export default function App() {
     }
   };
 
+  // Chi vede una voce della Home: si può nascondere agli studenti e/o agli insegnanti (Impostazioni → Aule).
+  // Campi "nascosta…" in negativo, così le sezioni già esistenti restano visibili a tutti.
+  const impostaVisibilitaSezione = async (sez: any, campo: 'nascostaStudenti' | 'nascostaInsegnanti', nascondi: boolean) => {
+    try {
+      await updateDoc(doc(db, 'sezioni', sez.id), { [campo]: nascondi });
+      await registraAttivita(
+        TIPI_REGISTRO.MODIFICA_AULA,
+        `${sez.nome}: ${nascondi ? 'nascosta' : 'visibile'} ${campo === 'nascostaStudenti' ? 'agli studenti' : 'agli insegnanti'} nella Home`
+      );
+      caricaDatiGenerali();
+    } catch (e: any) {
+      mostraAlert(t('errore', lang), e?.message || 'Errore');
+    }
+  };
+
   const impostaSospensione = async (collezione: 'sezioni' | 'aule' | 'classi', id: string, nome: string, sospendi: boolean) => {
     try {
       await updateDoc(doc(db, collezione, id), { sospesa: sospendi });
@@ -5112,7 +5127,14 @@ export default function App() {
               </View>
             )}
             <View style={styles.cardGrid}>
-              {sezioniLista.map((sez) => {
+              {sezioniLista
+                .filter((sez) => {
+                  // Studenti (e chi non ha ancora un ruolo) e insegnanti vedono solo le voci non nascoste per loro.
+                  if ((userRole === 'studente' || userRole === 'utente') && sez.nascostaStudenti === true) return false;
+                  if (userRole === 'insegnante' && sez.nascostaInsegnanti === true) return false;
+                  return true;
+                })
+                .map((sez) => {
                 const isAulaStudio = sez.speciale === 'aulaStudio';
                 return (
                   <View key={sez.id} style={styles.cleanCardRow}>
@@ -6287,6 +6309,25 @@ export default function App() {
                                 </TouchableOpacity>
                               );
                             })()}
+                            {([
+                              ['nascostaStudenti', lang === 'ar' ? 'الطلاب' : 'Studenti'],
+                              ['nascostaInsegnanti', lang === 'ar' ? 'المعلمون' : 'Insegnanti'],
+                            ] as const).map(([campo, etichetta]) => {
+                              const nascosta = sez[campo] === true;
+                              return (
+                                <TouchableOpacity
+                                  key={campo}
+                                  style={[styles.smallMoveBtn, nascosta && { backgroundColor: colors.danger }]}
+                                  onPress={() => impostaVisibilitaSezione(sez, campo, !nascosta)}
+                                >
+                                  <Text style={[styles.btnText, { color: nascosta ? '#FFFFFF' : (isDarkMode ? '#F8FAFC' : '#0F172A') }]}>
+                                    {nascosta
+                                      ? `🚫 ${etichetta}: ${lang === 'ar' ? 'مخفية' : 'nascosta'}`
+                                      : `👁 ${etichetta}: ${lang === 'ar' ? 'ظاهرة' : 'la vedono'}`}
+                                  </Text>
+                                </TouchableOpacity>
+                              );
+                            })}
                             {!isAulaStudio && !sez.chiave && (
                               <TouchableOpacity style={styles.smallDeleteBtn} onPress={() => eliminaSezione(sez.id)}>
                                 <Text style={styles.btnText}>{t('elimina', lang)}</Text>
