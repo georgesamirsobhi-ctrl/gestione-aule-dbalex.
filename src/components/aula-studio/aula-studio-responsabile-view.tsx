@@ -1024,7 +1024,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                 })}
               </View>
             )}
-            <Text style={styles.legendaLettere}>{STATI_PRESENZA.map((s) => `${letteraPresenza(s)} = ${etichettaPresenza(s)}`).join(' · ')}</Text>
+            {confermateFascia.length > 0 && <Text style={styles.legendaLettere}>{STATI_PRESENZA.map((s) => `${letteraPresenza(s)} = ${etichettaPresenza(s)}`).join(' · ')}</Text>}
 
             {attesaFascia.length > 0 && (
               <Text style={styles.infoAttesa}>
@@ -1237,7 +1237,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                       </Text>
                     )}
                     <View style={[styles.rigaStat, { flexDirection: dir, marginTop: 10 }]}>
-                      {casellaStat(studenteStorico.prenotazioni.length, lang === 'ar' ? 'حجوزات' : 'Prenotazioni')}
+                      {casellaStat(studenteStorico.prenotazioni.length, lang === 'ar' ? 'حجوزات' : 'Prenotate')}
                       {casellaStat(studenteStorico.presenti, lang === 'ar' ? 'حضور' : 'Presenze', colors.success)}
                       {casellaStat(studenteStorico.assenti, lang === 'ar' ? 'غياب' : 'Assenze', colors.danger)}
                       {casellaStat(studenteStorico.ritardi, lang === 'ar' ? 'تأخير' : 'Ritardi', colors.warning)}
@@ -2057,7 +2057,7 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     chipTesto: { color: colors.textMain, fontWeight: '600', fontSize: 13 },
     chipTestoAttivo: { color: colors.primaryText, fontWeight: '700' },
     rigaStat: { gap: 8, marginBottom: 12 },
-    casellaStat: { flex: 1, minWidth: 0, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+    casellaStat: { flex: 1, minWidth: 0, paddingVertical: 10, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
     casellaStatNumero: { color: colors.textMain, fontSize: 20, fontWeight: '700', textAlign: isRTL ? 'right' : 'left' },
     casellaStatEtichetta: { color: colors.textMuted, fontSize: 11, marginTop: 1, textAlign: isRTL ? 'right' : 'left' },
     rigaFasce: { flexWrap: 'wrap', gap: 8, marginBottom: 10 },
