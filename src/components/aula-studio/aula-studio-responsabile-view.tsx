@@ -758,6 +758,40 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
     return stato === 'Presente' ? 'Presente' : stato === 'Assente' ? 'Assente' : stato === 'In Ritardo' ? 'Ritardo' : 'Uscito';
   };
 
+  // ---- Aspetto: righe che seguono la lingua, colori delle presenze, caselle del riepilogo ----
+  const dir = isRTL ? 'row-reverse' : 'row';
+  const frecciaIndietro = isRTL ? '›' : '‹';
+  const frecciaAvanti = isRTL ? '‹' : '›';
+  const temaScuro = colors.bg === '#151E2E';
+  // Testo sopra un colore pieno: scuro nel tema scuro (colori chiari), bianco nel tema chiaro.
+  const testoSuColore = temaScuro ? '#0F172A' : '#FFFFFF';
+  const tintaPresenza = (stato: StatoPresenzaAulaStudio) =>
+    stato === 'Presente'
+      ? colors.success
+      : stato === 'Assente'
+        ? colors.danger
+        : stato === 'In Ritardo'
+          ? colors.warning
+          : temaScuro
+            ? '#60A5FA'
+            : '#2F6FB0';
+  const testoSuTinta = (stato: StatoPresenzaAulaStudio) => (stato === 'In Ritardo' ? colors.warningText : testoSuColore);
+  const letteraPresenza = (stato: StatoPresenzaAulaStudio) => {
+    if (lang === 'ar') return stato === 'Presente' ? 'ح' : stato === 'Assente' ? 'غ' : stato === 'In Ritardo' ? 'ت' : 'خ';
+    return stato === 'Presente' ? 'P' : stato === 'Assente' ? 'A' : stato === 'In Ritardo' ? 'R' : 'U';
+  };
+  const casellaStat = (numero: number, etichetta: string, colore?: string) => (
+    <View
+      style={[
+        styles.casellaStat,
+        colore ? (isRTL ? { borderRightWidth: 3, borderRightColor: colore } : { borderLeftWidth: 3, borderLeftColor: colore }) : null,
+      ]}
+    >
+      <Text style={[styles.casellaStatNumero, colore ? { color: colore } : null]}>{numArabo(numero, lang)}</Text>
+      <Text style={styles.casellaStatEtichetta}>{etichetta}</Text>
+    </View>
+  );
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ padding: 16 }}>
       <View style={styles.contenutoWrap}>
@@ -784,8 +818,8 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
           </View>
         ) : (
           <>
-            {/* Tre sezioni, sempre visibili */}
-            <View style={styles.rigaSezioni}>
+            {/* Tre sezioni, sempre visibili, in un'unica barra */}
+            <View style={[styles.segmento, { flexDirection: dir }]}>
               {(
                 [
                   ['oggi', lang === 'ar' ? 'اليوم' : 'Oggi'],
@@ -793,8 +827,8 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                   ['storico', lang === 'ar' ? 'السجل' : 'Storico'],
                 ] as const
               ).map(([k, etichetta]) => (
-                <TouchableOpacity key={k} style={[styles.chipSezione, sezione === k && styles.chipSezioneAttiva]} onPress={() => setSezione(k)}>
-                  <Text style={[styles.chipSezioneText, sezione === k && styles.chipSezioneTextAttiva]}>{etichetta}</Text>
+                <TouchableOpacity key={k} style={[styles.segmentoVoce, sezione === k && styles.segmentoVoceAttiva]} onPress={() => setSezione(k)}>
+                  <Text style={[styles.segmentoTesto, sezione === k && styles.segmentoTestoAttivo]}>{etichetta}</Text>
                   {k === 'turni' && richiesteInAttesa.length > 0 && (
                     <View style={styles.badgeSezione}>
                       <Text style={styles.badgeSezioneText}>{numArabo(richiesteInAttesa.length, lang)}</Text>
@@ -814,12 +848,44 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
               </TouchableOpacity>
             )}
 
-            <View style={styles.rigaAule}>
-              {aule.map((a) => (
-                <TouchableOpacity key={a.id} style={[styles.chipAula, aulaId === a.id && styles.chipAulaAttiva]} onPress={() => setAulaId(a.id)}>
-                  <Text style={[styles.chipAulaText, aulaId === a.id && styles.chipAulaTextAttiva]}>{nomeAulaStudio(a, lang)}</Text>
-                </TouchableOpacity>
-              ))}
+            {/* Aule a sinistra, giorno (Oggi) o settimana (Turni) a destra: stessa altezza per tutto */}
+            <View style={[styles.rigaFiltri, { flexDirection: dir }]}>
+              <View style={[styles.gruppoFiltri, { flexDirection: dir }]}>
+                {aule.map((a) => (
+                  <TouchableOpacity key={a.id} style={[styles.chip, aulaId === a.id && styles.chipAttivo]} onPress={() => setAulaId(a.id)}>
+                    <Text style={[styles.chipTesto, aulaId === a.id && styles.chipTestoAttivo]}>{nomeAulaStudio(a, lang)}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              {sezione === 'oggi' && (
+                <View style={[styles.gruppoFiltri, { flexDirection: dir }]}>
+                  <TouchableOpacity style={styles.chipFreccia} onPress={() => setDataSelezionata(spostaGiorno(dataSelezionata, -1))}>
+                    <Text style={styles.chipTesto}>{frecciaIndietro}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[styles.chip, styles.chipGiorno]} onPress={() => setGiornoPopupAperto(true)}>
+                    <Text style={styles.chipTesto}>
+                      📅 {dataSelezionata === oggiIso() ? `${t('oggi', lang) || 'Oggi'} · ` : ''}
+                      {nomeGiornoBreve(dataSelezionata)} {giornoMese(dataSelezionata)}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.chipFreccia} onPress={() => setDataSelezionata(spostaGiorno(dataSelezionata, 1))}>
+                    <Text style={styles.chipTesto}>{frecciaAvanti}</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+              {sezione === 'turni' && (
+                <View style={[styles.gruppoFiltri, { flexDirection: dir }]}>
+                  <TouchableOpacity style={styles.chipFreccia} onPress={() => setSettimanaTurni((s) => spostaGiorno(s, -7))}>
+                    <Text style={styles.chipTesto}>{frecciaIndietro}</Text>
+                  </TouchableOpacity>
+                  <View style={[styles.chip, styles.chipGiorno]}>
+                    <Text style={styles.chipTesto}>{numArabo(formattaSettimana(settimanaTurni, lang), lang)}</Text>
+                  </View>
+                  <TouchableOpacity style={styles.chipFreccia} onPress={() => setSettimanaTurni((s) => spostaGiorno(s, 7))}>
+                    <Text style={styles.chipTesto}>{frecciaAvanti}</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </View>
           </>
         )}
@@ -829,23 +895,8 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
           <>
             {!restrizione && (
               <>
-                <View style={styles.rigaGiorno}>
-                  <TouchableOpacity style={styles.bottoneOggi} onPress={() => setDataSelezionata(spostaGiorno(dataSelezionata, -1))}>
-                    <Text style={styles.bottoneOggiText}>{lang === 'ar' ? 'أمس ›' : '‹ Ieri'}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.casellaGiorno} onPress={() => setGiornoPopupAperto(true)}>
-                    <Text style={styles.casellaGiornoText}>
-                      {dataSelezionata === oggiIso() ? `${t('oggi', lang) || 'Oggi'} · ` : ''}
-                      {nomeGiornoBreve(dataSelezionata)} {giornoMese(dataSelezionata)}
-                    </Text>
-                    <Text style={styles.casellaSceltaIcona}>📅</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity style={styles.bottoneOggi} onPress={() => setDataSelezionata(spostaGiorno(dataSelezionata, 1))}>
-                    <Text style={styles.bottoneOggiText}>{lang === 'ar' ? '‹ غدًا' : 'Domani ›'}</Text>
-                  </TouchableOpacity>
-                </View>
                 {dataSelezionata !== oggiIso() && (
-                  <TouchableOpacity style={{ alignSelf: 'center', marginBottom: 8 }} onPress={() => setDataSelezionata(oggiIso())}>
+                  <TouchableOpacity style={{ alignSelf: isRTL ? 'flex-start' : 'flex-end', marginTop: -4, marginBottom: 10 }} onPress={() => setDataSelezionata(oggiIso())}>
                     <Text style={styles.linkTesto}>{lang === 'ar' ? 'العودة إلى اليوم' : 'Torna a oggi'}</Text>
                   </TouchableOpacity>
                 )}
@@ -859,37 +910,23 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                   titolo={t('aulaStudioScegliGiorno', lang)}
                 />
 
-                <View style={styles.rigaRiepilogo}>
-                  <View style={styles.casellaRiepilogo}>
-                    <Text style={styles.numeroRiepilogo}>{numArabo(conteggiGiorno.prenotati, lang)}</Text>
-                    <Text style={styles.etichettaRiepilogo}>{lang === 'ar' ? 'محجوز' : 'Prenotati'}</Text>
-                  </View>
-                  <View style={[styles.casellaRiepilogo, { backgroundColor: colors.success }]}>
-                    <Text style={[styles.numeroRiepilogo, { color: '#FFFFFF' }]}>{numArabo(conteggiGiorno.presenti, lang)}</Text>
-                    <Text style={[styles.etichettaRiepilogo, { color: '#FFFFFF' }]}>{lang === 'ar' ? 'حاضر' : 'Presenti'}</Text>
-                  </View>
-                  <View style={[styles.casellaRiepilogo, { backgroundColor: colors.danger }]}>
-                    <Text style={[styles.numeroRiepilogo, { color: '#FFFFFF' }]}>{numArabo(conteggiGiorno.assenti, lang)}</Text>
-                    <Text style={[styles.etichettaRiepilogo, { color: '#FFFFFF' }]}>{lang === 'ar' ? 'غائب' : 'Assenti'}</Text>
-                  </View>
-                  <View style={styles.casellaRiepilogo}>
-                    <Text style={styles.numeroRiepilogo}>{numArabo(conteggiGiorno.daSegnare, lang)}</Text>
-                    <Text style={styles.etichettaRiepilogo}>{lang === 'ar' ? 'لم يُسجَّل' : 'Da segnare'}</Text>
-                  </View>
+                <View style={[styles.rigaStat, { flexDirection: dir }]}>
+                  {casellaStat(conteggiGiorno.prenotati, lang === 'ar' ? 'محجوز' : 'Prenotati')}
+                  {casellaStat(conteggiGiorno.presenti, lang === 'ar' ? 'حاضر' : 'Presenti', colors.success)}
+                  {casellaStat(conteggiGiorno.assenti, lang === 'ar' ? 'غائب' : 'Assenti', colors.danger)}
+                  {casellaStat(conteggiGiorno.daSegnare, lang === 'ar' ? 'لم يُسجَّل' : 'Da segnare', colors.primary)}
                 </View>
 
                 {gruppiPerFascia.length > 0 && (
-                  <View style={styles.rigaFasceSelettore}>
+                  <View style={[styles.rigaFasce, { flexDirection: dir }]}>
                     {gruppiPerFascia.map((g) => {
                       const n = g.studenti.filter((p) => p.stato === 'Confermata').length;
+                      const attiva = fasciaSelezionata === g.fascia;
                       return (
-                        <TouchableOpacity
-                          key={g.fascia}
-                          style={[styles.chipFasciaSelettore, fasciaSelezionata === g.fascia && styles.chipFasciaSelettoreAttiva]}
-                          onPress={() => setFasciaSelezionata(g.fascia)}
-                        >
-                          <Text style={[styles.chipFasciaSelettoreText, fasciaSelezionata === g.fascia && styles.chipFasciaSelettoreTextAttiva]}>
-                            {numArabo(g.fascia, lang)} · {numArabo(n, lang)}
+                        <TouchableOpacity key={g.fascia} style={[styles.casellaFascia, attiva && styles.casellaFasciaAttiva]} onPress={() => setFasciaSelezionata(g.fascia)}>
+                          <Text style={[styles.casellaFasciaOrario, attiva && { color: colors.primaryText }]}>{numArabo(g.fascia.replace('-', ' – '), lang)}</Text>
+                          <Text style={[styles.casellaFasciaSotto, attiva && { color: colors.primaryText }]}>
+                            {numArabo(n, lang)} {lang === 'ar' ? 'محجوز' : n === 1 ? 'prenotato' : 'prenotati'}
                           </Text>
                         </TouchableOpacity>
                       );
@@ -908,65 +945,76 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
             </Text>
 
             {confermateFascia.length === 0 ? (
-              <Text style={styles.testoInfo}>{t('aulaStudioNessunaPrenotazione', lang)}</Text>
+              <View style={styles.lista}>
+                <Text style={[styles.testoInfo, { padding: 14 }]}>{t('aulaStudioNessunaPrenotazione', lang)}</Text>
+              </View>
             ) : (
-              <View style={styles.elencoStudenti}>
-                {confermateFascia.map((p) => {
+              <View style={styles.lista}>
+                <View style={[styles.listaIntestazione, { flexDirection: dir }]}>
+                  <Text style={[styles.listaIntestazioneTesto, styles.colonnaNumero]}>#</Text>
+                  <Text style={[styles.listaIntestazioneTesto, { flex: 1 }]}>{lang === 'ar' ? 'الطالب' : 'Studente'}</Text>
+                  <Text style={[styles.listaIntestazioneTesto, styles.colonnaPresenze]}>
+                    {STATI_PRESENZA.map((s) => letteraPresenza(s)).join(' · ')}
+                  </Text>
+                </View>
+                {confermateFascia.map((p, indice) => {
                   const pallini = palliniPerStudente[p.chiaveStudente] || 0;
                   const bloccatoFino = bloccoPerStudente[p.chiaveStudente];
                   const inAllarme = pallini >= 3 || !!bloccatoFino;
+                  const daSegnare = p.statoPresenza === 'Non verificato';
                   return (
-                    <View key={p.id} style={[styles.rigaStudente, inAllarme && styles.rigaStudenteAllarme]}>
-                      <View style={styles.rigaStudenteInfo}>
-                        <View style={{ flex: 1 }}>
-                          <Text style={[styles.nomeStudente, inAllarme && { color: colors.danger }]} numberOfLines={1}>
-                            {p.nome} {p.cognome}
-                          </Text>
-                          <Text style={[styles.sottoStudente, inAllarme && { color: colors.danger }]} numberOfLines={1}>
-                            {numArabo(p.classe, lang)} · n. {numArabo(p.numero, lang)}
-                            {p.prenotazioneManuale ? ` · ${t('aulaStudioAggiuntaManuale', lang)}` : ''}
-                            {bloccatoFino ? ` · ${t('aulaStudioBloccoAttivoMessaggio', lang, numArabo(bloccatoFino, lang))}` : ''}
-                          </Text>
-                        </View>
-                        <TouchableOpacity style={styles.zonaPallini} onPress={() => setStoricoPalliniStudente(p)} disabled={pallini === 0}>
-                          {pallini === 0 ? (
-                            <Text style={styles.sottoStudente}>—</Text>
-                          ) : (
-                            Array.from({ length: Math.min(pallini, 5) }).map((_, i) => (
+                    <View
+                      key={p.id}
+                      style={[styles.rigaLista, { flexDirection: dir }, daSegnare && styles.rigaDaSegnare, inAllarme && styles.rigaStudenteAllarme]}
+                    >
+                      <Text style={[styles.testoSecondario, styles.colonnaNumero]}>{numArabo(indice + 1, lang)}</Text>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={[styles.nomeStudente, inAllarme && { color: colors.danger }]} numberOfLines={1}>
+                          {p.nome} {p.cognome}
+                        </Text>
+                        <Text style={[styles.sottoStudente, inAllarme && { color: colors.danger }]} numberOfLines={1}>
+                          {numArabo(p.classe, lang)} · n. {numArabo(p.numero, lang)}
+                          {p.prenotazioneManuale ? ` · ${t('aulaStudioAggiuntaManuale', lang)}` : ''}
+                          {bloccatoFino ? ` · ${t('aulaStudioBloccoAttivoMessaggio', lang, numArabo(bloccatoFino, lang))}` : ''}
+                        </Text>
+                      </View>
+                      <View style={[styles.zonaPallini, { flexDirection: dir }]}>
+                        {pallini > 0 && (
+                          <TouchableOpacity style={[styles.pallini, { flexDirection: dir }]} onPress={() => setStoricoPalliniStudente(p)}>
+                            {Array.from({ length: Math.min(pallini, 5) }).map((_, i) => (
                               <View
                                 key={i}
                                 style={[styles.pallinoPiccolo, { backgroundColor: coloreConteggioPallini(pallini, colors), borderColor: pallini === 1 ? colors.border : coloreConteggioPallini(pallini, colors) }]}
                               />
-                            ))
-                          )}
-                        </TouchableOpacity>
-                        <TouchableOpacity style={styles.bottoneMini} onPress={() => setModalePallino(p)} disabled={!azioniConsentite}>
-                          <Text style={[styles.bottoneMiniText, !azioniConsentite && { opacity: 0.4 }]}>+</Text>
+                            ))}
+                          </TouchableOpacity>
+                        )}
+                        <TouchableOpacity style={[styles.bottoneMini, !azioniConsentite && { opacity: 0.4 }]} onPress={() => setModalePallino(p)} disabled={!azioniConsentite}>
+                          <Text style={styles.bottoneMiniText}>+</Text>
                         </TouchableOpacity>
                         {puoRimuoverePallini && pallini > 0 && (
-                          <TouchableOpacity style={styles.bottoneMini} onPress={() => setModaleRimuoviPallino(p)} disabled={!azioniConsentite}>
-                            <Text style={[styles.bottoneMiniText, { color: colors.danger }, !azioniConsentite && { opacity: 0.4 }]}>−</Text>
+                          <TouchableOpacity style={[styles.bottoneMini, !azioniConsentite && { opacity: 0.4 }]} onPress={() => setModaleRimuoviPallino(p)} disabled={!azioniConsentite}>
+                            <Text style={[styles.bottoneMiniText, { color: colors.danger }]}>−</Text>
                           </TouchableOpacity>
                         )}
                       </View>
-                      <View style={styles.rigaPresenze}>
+                      <View style={[styles.colonnaPresenze, { flexDirection: dir, gap: 4 }]}>
                         {STATI_PRESENZA.map((stato) => {
                           const attivo = p.statoPresenza === stato;
-                          const c = coloreStatoPresenza(stato, colors);
+                          const tinta = tintaPresenza(stato);
                           return (
                             <TouchableOpacity
                               key={stato}
+                              accessibilityLabel={etichettaPresenza(stato)}
                               style={[
-                                styles.bottonePresenza,
-                                attivo && { backgroundColor: c.bg, borderColor: c.border || c.bg },
+                                styles.bottoneLettera,
+                                { backgroundColor: attivo ? tinta : tinta + '1F', borderColor: attivo ? tinta : tinta + '66' },
                                 !azioniConsentite && { opacity: 0.4 },
                               ]}
                               disabled={!azioniConsentite}
                               onPress={() => toccaPresenza(p, stato)}
                             >
-                              <Text style={[styles.bottonePresenzaText, attivo && { color: c.fg }]} numberOfLines={1}>
-                                {etichettaBreve(stato)}
-                              </Text>
+                              <Text style={[styles.bottoneLetteraTesto, { color: attivo ? testoSuTinta(stato) : tinta }]}>{letteraPresenza(stato)}</Text>
                             </TouchableOpacity>
                           );
                         })}
@@ -976,6 +1024,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                 })}
               </View>
             )}
+            <Text style={styles.legendaLettere}>{STATI_PRESENZA.map((s) => `${letteraPresenza(s)} = ${etichettaPresenza(s)}`).join(' · ')}</Text>
 
             {attesaFascia.length > 0 && (
               <Text style={styles.infoAttesa}>
@@ -984,7 +1033,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
               </Text>
             )}
 
-            <View style={styles.rigaBottoniAlto}>
+            <View style={[styles.rigaBottoniAlto, { flexDirection: dir }]}>
               {!restrizione && (
                 <TouchableOpacity style={[styles.bottoneAzioneLarga, { flex: 1 }]} onPress={apriModaleAggiungi}>
                   <Text style={styles.bottoneAzioneLargaText}>{t('aulaStudioAggiungiManualmente', lang)}</Text>
@@ -992,11 +1041,11 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
               )}
               {confermateFascia.some((p) => p.statoPresenza === 'Non verificato') && (
                 <TouchableOpacity
-                  style={[styles.bottoneAzioneLarga, { flex: 1 }, !azioniConsentite && { opacity: 0.4 }]}
+                  style={[styles.bottoneAzioneLarga, { flex: 1, borderColor: colors.success + '88' }, !azioniConsentite && { opacity: 0.4 }]}
                   disabled={!azioniConsentite}
                   onPress={() => setConfermaTuttiAperto(true)}
                 >
-                  <Text style={styles.bottoneAzioneLargaText}>{lang === 'ar' ? 'تسجيل الجميع حاضرين' : 'Segna tutti presenti'}</Text>
+                  <Text style={[styles.bottoneAzioneLargaText, { color: colors.success }]}>✓ {lang === 'ar' ? 'تسجيل الجميع حاضرين' : 'Segna tutti presenti'}</Text>
                 </TouchableOpacity>
               )}
             </View>
@@ -1009,104 +1058,117 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
             <Text style={styles.titoloSezione}>
               {lang === 'ar' ? 'بانتظار التأكيد' : 'Da confermare'} ({numArabo(richiesteInAttesa.length, lang)})
             </Text>
-            {richiesteInAttesa.length === 0 ? (
-              <Text style={styles.testoInfo}>{lang === 'ar' ? 'لا توجد طلبات معلقة' : 'Nessuna richiesta in attesa.'}</Text>
-            ) : (
-              richiesteInAttesa.map((r) => (
-                <View key={r.id} style={styles.rigaRichiestaTurno}>
-                  <Text style={styles.rigaRichiestaTurnoTesto}>
-                    {r.insegnanteNome} · {nomeAulaStudio(aule.find((a) => a.id === r.aulaId), lang) || r.aulaNome}
-                    {'\n'}
-                    {nomeGiornoBreve(r.data)} {giornoMese(r.data)} · {numArabo(r.fasce.join(', '), lang)}
-                  </Text>
-                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
-                    <TouchableOpacity style={[styles.bottonePrimario, { backgroundColor: colors.success, flex: 1 }]} onPress={() => decidiTurno(r, 'confermata')}>
-                      <Text style={[styles.bottonePrimarioText, { color: '#FFFFFF' }]}>{lang === 'ar' ? 'تأكيد' : 'Conferma'}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={[styles.bottoneSecondario, { flex: 1 }]} onPress={() => decidiTurno(r, 'rifiutata')}>
-                      <Text style={styles.bottoneSecondarioText}>{lang === 'ar' ? 'رفض' : 'Rifiuta'}</Text>
-                    </TouchableOpacity>
+            <View style={styles.lista}>
+              {richiesteInAttesa.length === 0 ? (
+                <Text style={[styles.testoInfo, { padding: 14 }]}>{lang === 'ar' ? 'لا توجد طلبات معلقة' : 'Nessuna richiesta in attesa.'}</Text>
+              ) : (
+                richiesteInAttesa.map((r, i) => (
+                  <View key={r.id} style={[styles.rigaLista, { flexDirection: dir, flexWrap: 'wrap' }, i === 0 && { borderTopWidth: 0 }]}>
+                    <View style={{ flex: 1, minWidth: 180 }}>
+                      <Text style={styles.nomeStudente} numberOfLines={1}>
+                        {r.insegnanteNome}
+                      </Text>
+                      <Text style={styles.sottoStudente}>
+                        {nomeAulaStudio(aule.find((a) => a.id === r.aulaId), lang) || r.aulaNome} · {nomeGiornoBreve(r.data)} {giornoMese(r.data)} · {numArabo(r.fasce.join(', '), lang)}
+                      </Text>
+                    </View>
+                    <View style={{ flexDirection: dir, gap: 6 }}>
+                      <TouchableOpacity
+                        style={[styles.bottonePiccolo, { backgroundColor: colors.success, borderColor: colors.success }]}
+                        disabled={!!decisioneInCorso}
+                        onPress={() => decidiTurno(r, 'confermata')}
+                      >
+                        <Text style={[styles.bottonePiccoloTesto, { color: testoSuColore }]}>{lang === 'ar' ? 'تأكيد' : 'Conferma'}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.bottonePiccolo} disabled={!!decisioneInCorso} onPress={() => decidiTurno(r, 'rifiutata')}>
+                        <Text style={[styles.bottonePiccoloTesto, { color: colors.danger }]}>{lang === 'ar' ? 'رفض' : 'Rifiuta'}</Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
-                </View>
-              ))
-            )}
-
-            <View style={styles.navSettimana}>
-              <TouchableOpacity style={styles.freccia} onPress={() => setSettimanaTurni((s) => spostaGiorno(s, -7))}>
-                <Text style={styles.frecciaText}>‹</Text>
-              </TouchableOpacity>
-              <Text style={styles.testoSettimana}>{numArabo(formattaSettimana(settimanaTurni, lang), lang)}</Text>
-              <TouchableOpacity style={styles.freccia} onPress={() => setSettimanaTurni((s) => spostaGiorno(s, 7))}>
-                <Text style={styles.frecciaText}>›</Text>
-              </TouchableOpacity>
+                ))
+              )}
             </View>
 
+            <Text style={styles.titoloSezione}>{lang === 'ar' ? 'مناوبات الأسبوع' : 'Turni della settimana'}</Text>
             {configAula.fasce.length === 0 || giorniSettimanaTurni.length === 0 ? (
-              <Text style={styles.testoInfo}>{lang === 'ar' ? 'لا توجد حصص في هذا الأسبوع.' : 'Nessuna fascia oraria in questa settimana.'}</Text>
+              <View style={styles.lista}>
+                <Text style={[styles.testoInfo, { padding: 14 }]}>{lang === 'ar' ? 'لا توجد حصص في هذا الأسبوع.' : 'Nessuna fascia oraria in questa settimana.'}</Text>
+              </View>
             ) : (
-              <View style={styles.griglia}>
-                <View style={styles.rigaGriglia}>
-                  <View style={styles.cellaOrario} />
-                  {giorniSettimanaTurni.map((g) => (
-                    <View key={g} style={styles.cellaIntestazione}>
-                      <Text style={[styles.intestazioneGiorno, g === oggiIso() && { color: colors.primary }]}>{nomeGiornoBreve(g)}</Text>
-                      <Text style={[styles.intestazioneData, g === oggiIso() && { color: colors.primary }]}>{giornoMese(g)}</Text>
-                    </View>
-                  ))}
-                </View>
-                {configAula.fasce.map((f) => {
-                  const fasciaStr = `${f.inizio}-${f.fine}`;
-                  return (
-                    <View key={fasciaStr} style={styles.rigaGriglia}>
-                      <View style={styles.cellaOrario}>
-                        <Text style={styles.testoOrario}>{numArabo(f.inizio, lang)}</Text>
+              <View style={[styles.lista, { padding: 8 }]}>
+                <View style={styles.griglia}>
+                  <View style={[styles.rigaGriglia, { flexDirection: dir }]}>
+                    <View style={styles.cellaOrario} />
+                    {giorniSettimanaTurni.map((g) => (
+                      <View key={g} style={styles.cellaIntestazione}>
+                        <Text style={[styles.intestazioneGiorno, g === oggiIso() && { color: colors.primary }]}>{nomeGiornoBreve(g)}</Text>
+                        <Text style={[styles.intestazioneData, g === oggiIso() && { color: colors.primary }]}>{giornoMese(g)}</Text>
                       </View>
-                      {giorniSettimanaTurni.map((g) => {
-                        const lista = turniCella(g, fasciaStr);
-                        const confermati = lista.filter((r) => r.stato === 'confermata');
-                        const inAttesa = lista.filter((r) => r.stato === 'in attesa');
-                        const passata = fasciaGiaIniziata(g, f);
-                        if (confermati.length > 0) {
+                    ))}
+                  </View>
+                  {configAula.fasce.map((f) => {
+                    const fasciaStr = `${f.inizio}-${f.fine}`;
+                    return (
+                      <View key={fasciaStr} style={[styles.rigaGriglia, { flexDirection: dir }]}>
+                        <View style={styles.cellaOrario}>
+                          <Text style={styles.testoOrario}>{numArabo(f.inizio, lang)}</Text>
+                        </View>
+                        {giorniSettimanaTurni.map((g) => {
+                          const lista = turniCella(g, fasciaStr);
+                          const confermati = lista.filter((r) => r.stato === 'confermata');
+                          const inAttesa = lista.filter((r) => r.stato === 'in attesa');
+                          const passata = fasciaGiaIniziata(g, f);
+                          if (confermati.length > 0) {
+                            return (
+                              <View key={g} style={[styles.cella, { backgroundColor: colors.success + '26', borderColor: colors.success + '66' }]}>
+                                <Text style={[styles.testoCella, { color: colors.success }]} numberOfLines={2}>
+                                  {confermati.map((r) => cognomeBreve(r.insegnanteNome)).join(', ')}
+                                </Text>
+                              </View>
+                            );
+                          }
+                          if (inAttesa.length > 0) {
+                            return (
+                              <View key={g} style={[styles.cella, { backgroundColor: colors.warning + '26', borderColor: colors.warning + '66' }]}>
+                                <Text style={[styles.testoCella, { color: colors.warning }]} numberOfLines={2}>
+                                  {inAttesa.map((r) => `${cognomeBreve(r.insegnanteNome)}?`).join(', ')}
+                                </Text>
+                              </View>
+                            );
+                          }
+                          if (passata) {
+                            return (
+                              <View key={g} style={[styles.cella, styles.cellaPassata]}>
+                                <Text style={[styles.testoCella, { color: colors.textMuted }]}>—</Text>
+                              </View>
+                            );
+                          }
                           return (
-                            <View key={g} style={[styles.cella, styles.cellaConfermata]}>
-                              <Text style={[styles.testoCella, { color: '#FFFFFF' }]} numberOfLines={2}>
-                                {confermati.map((r) => cognomeBreve(r.insegnanteNome)).join(', ')}
-                              </Text>
-                            </View>
+                            <TouchableOpacity key={g} style={[styles.cella, styles.cellaLibera]} onPress={() => apriAssegnaCella(g, fasciaStr)}>
+                              <Text style={[styles.testoCella, { color: colors.primary, fontSize: 16 }]}>+</Text>
+                            </TouchableOpacity>
                           );
-                        }
-                        if (inAttesa.length > 0) {
-                          return (
-                            <View key={g} style={[styles.cella, styles.cellaInAttesa]}>
-                              <Text style={[styles.testoCella, { color: colors.warningText }]} numberOfLines={2}>
-                                {inAttesa.map((r) => `${cognomeBreve(r.insegnanteNome)}?`).join(', ')}
-                              </Text>
-                            </View>
-                          );
-                        }
-                        if (passata) {
-                          return (
-                            <View key={g} style={[styles.cella, styles.cellaPassata]}>
-                              <Text style={[styles.testoCella, { color: colors.textMuted }]}>—</Text>
-                            </View>
-                          );
-                        }
-                        return (
-                          <TouchableOpacity key={g} style={[styles.cella, styles.cellaLibera]} onPress={() => apriAssegnaCella(g, fasciaStr)}>
-                            <Text style={[styles.testoCella, { color: colors.primary, fontSize: 16 }]}>+</Text>
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                  );
-                })}
+                        })}
+                      </View>
+                    );
+                  })}
+                </View>
               </View>
             )}
-            <Text style={styles.legendaGriglia}>
-              {lang === 'ar'
-                ? 'أخضر: مؤكد · أصفر: بانتظار التأكيد (أعلاه) · +: تعيين معلم'
-                : 'Verde: confermato · giallo: da confermare (sopra) · +: assegna un insegnante'}
-            </Text>
+            <View style={[styles.rigaLegenda, { flexDirection: dir }]}>
+              {(
+                [
+                  [colors.success, lang === 'ar' ? 'مؤكد' : 'Confermato'],
+                  [colors.warning, lang === 'ar' ? 'بانتظار التأكيد' : 'Da confermare'],
+                  [colors.primary, lang === 'ar' ? '+ تعيين معلم' : '+ Assegna un insegnante'],
+                ] as const
+              ).map(([c, testo]) => (
+                <View key={testo} style={[styles.voceLegenda, { flexDirection: dir }]}>
+                  <View style={[styles.quadratinoLegenda, { backgroundColor: c + '40', borderColor: c }]} />
+                  <Text style={styles.legendaGriglia}>{testo}</Text>
+                </View>
+              ))}
+            </View>
           </>
         )}
 
@@ -1125,10 +1187,9 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                     : `Anno scolastico in corso (dal ${inizioAnnoScolastico.substring(8, 10)}/${inizioAnnoScolastico.substring(5, 7)}/${inizioAnnoScolastico.substring(0, 4)}): a settembre si riparte da zero.`}
                 </Text>
 
-                <Text style={styles.titoloSezione}>{lang === 'ar' ? 'ابحث عن طالب' : 'Cerca uno studente'}</Text>
                 <TextInput
-                  style={styles.input}
-                  placeholder={lang === 'ar' ? 'الاسم أو الصف' : 'Nome, cognome o classe'}
+                  style={[styles.input, { marginTop: 8, textAlign: isRTL ? 'right' : 'left' }]}
+                  placeholder={lang === 'ar' ? '🔍 ابحث عن طالب: الاسم أو الصف' : '🔍 Cerca uno studente: nome, cognome o classe'}
                   placeholderTextColor={colors.placeholder}
                   value={ricercaStudente}
                   onChangeText={(v) => {
@@ -1137,22 +1198,29 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                   }}
                 />
                 {ricercaStudente.trim() !== '' && !studenteStorico && (
-                  risultatiRicerca.length === 0 ? (
-                    <Text style={styles.testoInfo}>{lang === 'ar' ? 'لا نتائج' : 'Nessuno studente trovato.'}</Text>
-                  ) : (
-                    risultatiRicerca.map((s) => (
-                      <TouchableOpacity key={s.chiave} style={styles.rigaStorico} onPress={() => setStudenteStoricoChiave(s.chiave)}>
-                        <Text style={styles.rigaStoricoTesto}>
-                          {s.nome} {s.cognome} · {numArabo(s.classe, lang)}
-                        </Text>
-                        <Text style={styles.rigaStoricoFreccia}>{lang === 'ar' ? '‹' : '›'}</Text>
-                      </TouchableOpacity>
-                    ))
-                  )
+                  <View style={[styles.lista, { marginBottom: 6 }]}>
+                    {risultatiRicerca.length === 0 ? (
+                      <Text style={[styles.testoInfo, { padding: 14 }]}>{lang === 'ar' ? 'لا نتائج' : 'Nessuno studente trovato.'}</Text>
+                    ) : (
+                      risultatiRicerca.map((s, i) => (
+                        <TouchableOpacity
+                          key={s.chiave}
+                          style={[styles.rigaLista, { flexDirection: dir }, i === 0 && { borderTopWidth: 0 }]}
+                          onPress={() => setStudenteStoricoChiave(s.chiave)}
+                        >
+                          <Text style={[styles.nomeStudente, { flex: 1 }]} numberOfLines={1}>
+                            {s.nome} {s.cognome}
+                          </Text>
+                          <Text style={[styles.testoSecondario, styles.colonnaClasse]}>{numArabo(s.classe, lang)}</Text>
+                          <Text style={styles.rigaStoricoFreccia}>{frecciaAvanti}</Text>
+                        </TouchableOpacity>
+                      ))
+                    )}
+                  </View>
                 )}
                 {studenteStorico && (
                   <View style={styles.schedaStudente}>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <View style={{ flexDirection: dir, justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                       <Text style={[styles.nomeStudente, { flex: 1 }]}>
                         {studenteStorico.nome} {studenteStorico.cognome} · {numArabo(studenteStorico.classe, lang)} · n. {numArabo(studenteStorico.numero, lang)}
                       </Text>
@@ -1168,102 +1236,110 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                           : ''}
                       </Text>
                     )}
-                    <View style={[styles.rigaRiepilogo, { marginTop: 8 }]}>
-                      <View style={styles.casellaRiepilogo}>
-                        <Text style={styles.numeroRiepilogo}>{numArabo(studenteStorico.prenotazioni.length, lang)}</Text>
-                        <Text style={styles.etichettaRiepilogo}>{lang === 'ar' ? 'حجوزات' : 'Prenotazioni'}</Text>
-                      </View>
-                      <View style={[styles.casellaRiepilogo, { backgroundColor: colors.success }]}>
-                        <Text style={[styles.numeroRiepilogo, { color: '#FFFFFF' }]}>{numArabo(studenteStorico.presenti, lang)}</Text>
-                        <Text style={[styles.etichettaRiepilogo, { color: '#FFFFFF' }]}>{lang === 'ar' ? 'حضور' : 'Presenze'}</Text>
-                      </View>
-                      <View style={[styles.casellaRiepilogo, { backgroundColor: colors.danger }]}>
-                        <Text style={[styles.numeroRiepilogo, { color: '#FFFFFF' }]}>{numArabo(studenteStorico.assenti, lang)}</Text>
-                        <Text style={[styles.etichettaRiepilogo, { color: '#FFFFFF' }]}>{lang === 'ar' ? 'غياب' : 'Assenze'}</Text>
-                      </View>
-                      <View style={[styles.casellaRiepilogo, { backgroundColor: colors.warning }]}>
-                        <Text style={[styles.numeroRiepilogo, { color: colors.warningText }]}>{numArabo(studenteStorico.ritardi, lang)}</Text>
-                        <Text style={[styles.etichettaRiepilogo, { color: colors.warningText }]}>{lang === 'ar' ? 'تأخير' : 'Ritardi'}</Text>
-                      </View>
+                    <View style={[styles.rigaStat, { flexDirection: dir, marginTop: 10 }]}>
+                      {casellaStat(studenteStorico.prenotazioni.length, lang === 'ar' ? 'حجوزات' : 'Prenotazioni')}
+                      {casellaStat(studenteStorico.presenti, lang === 'ar' ? 'حضور' : 'Presenze', colors.success)}
+                      {casellaStat(studenteStorico.assenti, lang === 'ar' ? 'غياب' : 'Assenze', colors.danger)}
+                      {casellaStat(studenteStorico.ritardi, lang === 'ar' ? 'تأخير' : 'Ritardi', colors.warning)}
                     </View>
-                    {studenteStorico.prenotazioni.map((p) => (
-                      <View key={p.id} style={styles.rigaDataStudente}>
-                        <Text style={styles.sottoStudente}>
-                          {nomeGiornoBreve(p.data)} {giornoMese(p.data)} · {numArabo(p.fascia, lang)}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.sottoStudente,
-                            { fontWeight: '700' },
-                            p.statoPresenza === 'Assente' && { color: colors.danger },
-                            p.statoPresenza === 'Presente' && { color: colors.success },
-                          ]}
-                        >
-                          {etichettaPresenza(p.statoPresenza)}
-                        </Text>
-                      </View>
-                    ))}
-                    <TouchableOpacity style={[styles.bottoneAzioneLarga, { marginTop: 8 }]} onPress={() => setStoricoPalliniStudente(studenteStorico.prenotazioni[0])}>
+                    <View style={styles.lista}>
+                      {studenteStorico.prenotazioni.map((p, i) => {
+                        const tinta = p.statoPresenza === 'Non verificato' ? colors.textMuted : tintaPresenza(p.statoPresenza);
+                        return (
+                          <View key={p.id} style={[styles.rigaLista, { flexDirection: dir, paddingVertical: 7 }, i === 0 && { borderTopWidth: 0 }]}>
+                            <Text style={[styles.testoSecondario, { flex: 1 }]}>
+                              {nomeGiornoBreve(p.data)} {giornoMese(p.data)} · {numArabo(p.fascia, lang)}
+                            </Text>
+                            <View style={[styles.etichettaStato, { backgroundColor: tinta + '1F', borderColor: tinta + '66' }]}>
+                              <Text style={[styles.etichettaStatoTesto, { color: tinta }]}>{etichettaPresenza(p.statoPresenza)}</Text>
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+                    <TouchableOpacity style={[styles.bottoneAzioneLarga, { marginTop: 10 }]} onPress={() => setStoricoPalliniStudente(studenteStorico.prenotazioni[0])}>
                       <Text style={styles.bottoneAzioneLargaText}>{lang === 'ar' ? 'النقاط والإجراءات' : 'Pallini e provvedimenti'}</Text>
                     </TouchableOpacity>
                   </View>
                 )}
 
                 <Text style={styles.titoloSezione}>{lang === 'ar' ? 'من يحجز ولا يأتي' : 'Chi prenota e non viene'}</Text>
-                {classificaAssenze.length === 0 ? (
-                  <Text style={styles.testoInfo}>{lang === 'ar' ? 'لا غيابات حتى الآن.' : 'Nessuna assenza finora.'}</Text>
-                ) : (
-                  classificaAssenze.map((s, i) => (
-                    <TouchableOpacity
-                      key={s.chiave}
-                      style={styles.rigaStorico}
-                      onPress={() => {
-                        setRicercaStudente(`${s.nome} ${s.cognome}`);
-                        setStudenteStoricoChiave(s.chiave);
-                      }}
-                    >
-                      <Text style={styles.rigaStoricoTesto}>
-                        {numArabo(i + 1, lang)}. {s.nome} {s.cognome} · {numArabo(s.classe, lang)}
-                      </Text>
-                      <Text style={[styles.rigaStoricoTesto, { color: colors.danger, fontWeight: '700' }]}>
-                        {numArabo(s.assenti, lang)} {lang === 'ar' ? 'غياب من' : s.assenti === 1 ? 'assenza su' : 'assenze su'} {numArabo(s.prenotazioni.length, lang)}
-                      </Text>
-                    </TouchableOpacity>
-                  ))
-                )}
+                <View style={styles.lista}>
+                  {classificaAssenze.length === 0 ? (
+                    <Text style={[styles.testoInfo, { padding: 14 }]}>{lang === 'ar' ? 'لا غيابات حتى الآن.' : 'Nessuna assenza finora.'}</Text>
+                  ) : (
+                    <>
+                      <View style={[styles.listaIntestazione, { flexDirection: dir }]}>
+                        <Text style={[styles.listaIntestazioneTesto, styles.colonnaNumero]}>#</Text>
+                        <Text style={[styles.listaIntestazioneTesto, { flex: 1 }]}>{lang === 'ar' ? 'الطالب' : 'Studente'}</Text>
+                        <Text style={[styles.listaIntestazioneTesto, styles.colonnaClasse]}>{lang === 'ar' ? 'الصف' : 'Classe'}</Text>
+                        <Text style={[styles.listaIntestazioneTesto, styles.colonnaNumeri]}>{lang === 'ar' ? 'غياب' : 'Assenze'}</Text>
+                      </View>
+                      {classificaAssenze.map((s, i) => (
+                        <TouchableOpacity
+                          key={s.chiave}
+                          style={[styles.rigaLista, { flexDirection: dir }]}
+                          onPress={() => {
+                            setRicercaStudente(`${s.nome} ${s.cognome}`);
+                            setStudenteStoricoChiave(s.chiave);
+                          }}
+                        >
+                          <Text style={[styles.testoSecondario, styles.colonnaNumero]}>{numArabo(i + 1, lang)}</Text>
+                          <Text style={[styles.nomeStudente, { flex: 1 }]} numberOfLines={1}>
+                            {s.nome} {s.cognome}
+                          </Text>
+                          <Text style={[styles.testoSecondario, styles.colonnaClasse]}>{numArabo(s.classe, lang)}</Text>
+                          <Text style={[styles.testoNumero, styles.colonnaNumeri, { color: colors.danger }]}>
+                            {numArabo(s.assenti, lang)}
+                            <Text style={styles.testoSecondario}> / {numArabo(s.prenotazioni.length, lang)}</Text>
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </>
+                  )}
+                </View>
 
                 <Text style={styles.titoloSezione}>{lang === 'ar' ? 'الأيام السابقة' : 'Giorni passati'}</Text>
-                {giorniStorico.length === 0 ? (
-                  <Text style={styles.testoInfo}>{lang === 'ar' ? 'لا يوجد سجل بعد' : 'Nessun giorno registrato ancora.'}</Text>
-                ) : (
-                  giorniStorico.map((g) => (
-                    <TouchableOpacity
-                      key={g.data}
-                      style={styles.rigaStorico}
-                      onPress={() => {
-                        setDataSelezionata(g.data);
-                        setSezione('oggi');
-                      }}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.rigaStoricoTesto}>
-                          {nomeGiornoBreve(g.data)} {giornoMese(g.data)} · {numArabo(g.prenotati, lang)} {lang === 'ar' ? 'محجوز' : g.prenotati === 1 ? 'prenotato' : 'prenotati'} ·{' '}
-                          <Text style={{ color: colors.success }}>
-                            {numArabo(g.presenti, lang)} {lang === 'ar' ? 'حاضر' : g.presenti === 1 ? 'presente' : 'presenti'}
-                          </Text>{' '}
-                          ·{' '}
-                          <Text style={{ color: colors.danger }}>
-                            {numArabo(g.assenti, lang)} {lang === 'ar' ? 'غائب' : g.assenti === 1 ? 'assente' : 'assenti'}
-                          </Text>
-                        </Text>
-                        {g.insegnanti.length > 0 && (
-                          <Text style={styles.sottoStudente}>{(lang === 'ar' ? 'المناوب: ' : 'Di turno: ') + g.insegnanti.join(', ')}</Text>
-                        )}
+                <View style={styles.lista}>
+                  {giorniStorico.length === 0 ? (
+                    <Text style={[styles.testoInfo, { padding: 14 }]}>{lang === 'ar' ? 'لا يوجد سجل بعد' : 'Nessun giorno registrato ancora.'}</Text>
+                  ) : (
+                    <>
+                      <View style={[styles.listaIntestazione, { flexDirection: dir }]}>
+                        <Text style={[styles.listaIntestazioneTesto, { flex: 1 }]}>{lang === 'ar' ? 'اليوم' : 'Giorno'}</Text>
+                        <Text style={[styles.listaIntestazioneTesto, styles.colonnaNumeri]}>{lang === 'ar' ? 'محجوز' : 'Pren.'}</Text>
+                        <Text style={[styles.listaIntestazioneTesto, styles.colonnaNumeri]}>{lang === 'ar' ? 'حاضر' : 'Pres.'}</Text>
+                        <Text style={[styles.listaIntestazioneTesto, styles.colonnaNumeri]}>{lang === 'ar' ? 'غائب' : 'Ass.'}</Text>
+                        <Text style={[styles.listaIntestazioneTesto, styles.colonnaFreccia]} />
                       </View>
-                      <Text style={styles.rigaStoricoFreccia}>{lang === 'ar' ? '‹' : '›'}</Text>
-                    </TouchableOpacity>
-                  ))
-                )}
+                      {giorniStorico.map((g) => (
+                        <TouchableOpacity
+                          key={g.data}
+                          style={[styles.rigaLista, { flexDirection: dir }]}
+                          onPress={() => {
+                            setDataSelezionata(g.data);
+                            setSezione('oggi');
+                          }}
+                        >
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text style={styles.nomeStudente}>
+                              {nomeGiornoBreve(g.data)} {giornoMese(g.data)}
+                            </Text>
+                            {g.insegnanti.length > 0 && (
+                              <Text style={styles.sottoStudente} numberOfLines={1}>
+                                {(lang === 'ar' ? 'المناوب: ' : 'Di turno: ') + g.insegnanti.join(', ')}
+                              </Text>
+                            )}
+                          </View>
+                          <Text style={[styles.testoNumero, styles.colonnaNumeri]}>{numArabo(g.prenotati, lang)}</Text>
+                          <Text style={[styles.testoNumero, styles.colonnaNumeri, { color: colors.success }]}>{numArabo(g.presenti, lang)}</Text>
+                          <Text style={[styles.testoNumero, styles.colonnaNumeri, { color: colors.danger }]}>{numArabo(g.assenti, lang)}</Text>
+                          <Text style={[styles.rigaStoricoFreccia, styles.colonnaFreccia]}>{frecciaAvanti}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </>
+                  )}
+                </View>
               </>
             )}
           </>
@@ -1789,7 +1865,7 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     chipFasciaSelettoreAttiva: { backgroundColor: colors.primary, borderColor: colors.primary },
     chipFasciaSelettoreText: { color: colors.textMain, fontSize: 12, fontWeight: '600' },
     chipFasciaSelettoreTextAttiva: { color: colors.primaryText },
-    rigaBottoniAlto: { flexDirection: 'row', gap: 10, marginBottom: 14 },
+    rigaBottoniAlto: { flexDirection: 'row', gap: 8, marginBottom: 14 },
     bottoneEsporta: { flex: 1, backgroundColor: colors.surfaceAlt, borderRadius: 10, paddingVertical: 10, alignItems: 'center', borderWidth: 1, borderColor: colors.border },
     bottoneEsportaText: { color: colors.textMain, fontWeight: '600' },
     bottoneAggiungi: { flex: 1, backgroundColor: colors.primary, borderRadius: 10, paddingVertical: 10, alignItems: 'center' },
@@ -1936,17 +2012,17 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     rigaStudenteInfo: { flexGrow: 1, flexBasis: 260, flexDirection: 'row', alignItems: 'center', gap: 6 },
     nomeStudente: { color: colors.textMain, fontSize: 14, fontWeight: '700' },
     sottoStudente: { color: colors.textSub, fontSize: 11 },
-    zonaPallini: { flexDirection: 'row', alignItems: 'center', gap: 2, minWidth: 18, justifyContent: 'center' },
+    zonaPallini: { flexDirection: 'row', alignItems: 'center', gap: 4, justifyContent: 'center' },
     pallinoPiccolo: { width: 10, height: 10, borderRadius: 5, borderWidth: 1 },
-    bottoneMini: { width: 28, height: 28, borderRadius: 6, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
+    bottoneMini: { width: 26, height: 26, borderRadius: 6, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
     bottoneMiniText: { color: colors.textMain, fontSize: 15, fontWeight: '700' },
     rigaPresenze: { flexGrow: 1, flexBasis: 300, flexDirection: 'row', gap: 4 },
     bottonePresenza: { flex: 1, alignItems: 'center', paddingVertical: 9, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
     bottonePresenzaText: { color: colors.textMain, fontSize: 12, fontWeight: '600' },
     infoAttesa: { color: colors.textSub, fontSize: 12, marginBottom: 10 },
-    bottoneAzioneLarga: { borderRadius: 10, paddingVertical: 11, alignItems: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+    bottoneAzioneLarga: { borderRadius: 10, minHeight: 40, justifyContent: 'center', paddingVertical: 9, alignItems: 'center', borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
     bottoneAzioneLargaText: { color: colors.textMain, fontWeight: '700', fontSize: 13 },
-    titoloSezione: { color: colors.textMain, fontSize: 15, fontWeight: '700', marginTop: 14, marginBottom: 8 },
+    titoloSezione: { color: colors.textMain, fontSize: 15, fontWeight: '700', marginTop: 14, marginBottom: 8, textAlign: isRTL ? 'right' : 'left' },
     navSettimana: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 14, marginBottom: 10 },
     freccia: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
     frecciaText: { fontSize: 18, color: colors.textMain },
@@ -1958,7 +2034,7 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     cellaIntestazione: { flex: 1, alignItems: 'center' },
     intestazioneGiorno: { color: colors.textSub, fontSize: 11, fontWeight: '700' },
     intestazioneData: { color: colors.textSub, fontSize: 10 },
-    cella: { flex: 1, minHeight: 40, borderRadius: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
+    cella: { flex: 1, minHeight: 42, borderRadius: 8, borderWidth: 1, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
     cellaConfermata: { backgroundColor: colors.success },
     cellaInAttesa: { backgroundColor: colors.warning },
     cellaPassata: { backgroundColor: colors.surface, opacity: 0.45 },
@@ -1966,6 +2042,52 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     testoCella: { fontSize: 11, fontWeight: '700', textAlign: 'center' },
     legendaGriglia: { color: colors.textSub, fontSize: 11, marginTop: 8 },
     notaStorico: { color: colors.textSub, fontSize: 12, marginBottom: 4 },
+    // ---- Stile proporzionato (barra sezioni, filtri, riepilogo, fasce, liste) ----
+    segmento: { gap: 4, padding: 4, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: 12 },
+    segmentoVoce: { flex: 1, height: 38, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 9 },
+    segmentoVoceAttiva: { backgroundColor: colors.primary },
+    segmentoTesto: { color: colors.textSub, fontWeight: '700', fontSize: 14 },
+    segmentoTestoAttivo: { color: colors.primaryText },
+    rigaFiltri: { flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 },
+    gruppoFiltri: { flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+    chip: { height: 38, paddingHorizontal: 14, borderRadius: 9, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+    chipAttivo: { backgroundColor: colors.primary, borderColor: colors.primary },
+    chipGiorno: { borderColor: colors.primary },
+    chipFreccia: { width: 38, height: 38, borderRadius: 9, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+    chipTesto: { color: colors.textMain, fontWeight: '600', fontSize: 13 },
+    chipTestoAttivo: { color: colors.primaryText, fontWeight: '700' },
+    rigaStat: { gap: 8, marginBottom: 12 },
+    casellaStat: { flex: 1, minWidth: 0, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+    casellaStatNumero: { color: colors.textMain, fontSize: 20, fontWeight: '700', textAlign: isRTL ? 'right' : 'left' },
+    casellaStatEtichetta: { color: colors.textMuted, fontSize: 11, marginTop: 1, textAlign: isRTL ? 'right' : 'left' },
+    rigaFasce: { flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+    casellaFascia: { flexGrow: 1, flexBasis: 100, alignItems: 'center', paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+    casellaFasciaAttiva: { backgroundColor: colors.primary, borderColor: colors.primary },
+    casellaFasciaOrario: { color: colors.textMain, fontSize: 14, fontWeight: '700' },
+    casellaFasciaSotto: { color: colors.textMuted, fontSize: 11, marginTop: 1 },
+    lista: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, overflow: 'hidden', backgroundColor: colors.surface, marginBottom: 6 },
+    listaIntestazione: { alignItems: 'center', gap: 8, paddingVertical: 7, paddingHorizontal: 12, backgroundColor: colors.surfaceAlt },
+    listaIntestazioneTesto: { color: colors.textMuted, fontSize: 11, fontWeight: '700', textAlign: isRTL ? 'right' : 'left' },
+    rigaLista: { alignItems: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 12, borderTopWidth: 1, borderColor: colors.border },
+    rigaDaSegnare: { backgroundColor: colors.primary + '14' },
+    colonnaNumero: { width: 20, textAlign: 'center' },
+    colonnaClasse: { width: 52, textAlign: 'center' },
+    colonnaNumeri: { width: 50, textAlign: 'center' },
+    colonnaFreccia: { width: 12, textAlign: 'center' },
+    colonnaPresenze: { width: 132, textAlign: 'center' },
+    testoSecondario: { color: colors.textMuted, fontSize: 12 },
+    testoNumero: { color: colors.textMain, fontSize: 14, fontWeight: '700' },
+    pallini: { alignItems: 'center', gap: 2, paddingHorizontal: 2 },
+    bottoneLettera: { width: 30, height: 30, borderRadius: 7, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+    bottoneLetteraTesto: { fontSize: 13, fontWeight: '700' },
+    legendaLettere: { color: colors.textMuted, fontSize: 11, marginBottom: 10, textAlign: isRTL ? 'right' : 'left' },
+    bottonePiccolo: { height: 34, paddingHorizontal: 14, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+    bottonePiccoloTesto: { color: colors.textMain, fontWeight: '700', fontSize: 13 },
+    rigaLegenda: { flexWrap: 'wrap', gap: 14, marginTop: 8 },
+    voceLegenda: { alignItems: 'center', gap: 6 },
+    quadratinoLegenda: { width: 12, height: 12, borderRadius: 3, borderWidth: 1 },
+    etichettaStato: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: 6, borderWidth: 1 },
+    etichettaStatoTesto: { fontSize: 11, fontWeight: '700' },
     schedaStudente: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, marginTop: 8, backgroundColor: colors.surface },
     rigaDataStudente: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 5, borderBottomWidth: 1, borderColor: colors.border },
   });
