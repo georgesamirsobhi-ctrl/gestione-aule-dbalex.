@@ -17,7 +17,7 @@ import {
   signOut
 } from 'firebase/auth';
 import { addDoc, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where } from 'firebase/firestore';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -1674,6 +1674,22 @@ export const TIPI_REGISTRO = {
 
 export default function App() {
   const [lang, setLang] = useState('it');
+  // La lingua scelta resta salvata sul dispositivo (anche dalla schermata di accesso, prima di entrare).
+  const linguaCaricataRef = useRef(false);
+  useEffect(() => {
+    AsyncStorage.getItem('linguaApp')
+      .then((salvata) => {
+        if (salvata === 'it' || salvata === 'ar') setLang(salvata);
+      })
+      .catch(() => {})
+      .finally(() => {
+        linguaCaricataRef.current = true;
+      });
+  }, []);
+  useEffect(() => {
+    if (!linguaCaricataRef.current) return;
+    AsyncStorage.setItem('linguaApp', lang).catch(() => {});
+  }, [lang]);
   const [isDarkMode, setIsDarkMode] = useState(true);
   const [utentePermessiTarget, setUtentePermessiTarget] = useState<any>(null);
   const [permessiModifica, setPermessiModifica] = useState<Record<string, any>>({});
@@ -4556,6 +4572,15 @@ export default function App() {
               <Image source={SFONDO_LOGIN_MOBILE} style={styles.authWatermarkFixed} resizeMode="contain" />
             </View>
           )}
+          <View style={styles.authTopBar}>
+            <TouchableOpacity
+              style={styles.langBtnHeader}
+              onPress={() => setLang(lang === 'it' ? 'ar' : 'it')}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <Text style={styles.langTextHeader}>{lang === 'it' ? 'العربية' : 'Italiano'}</Text>
+            </TouchableOpacity>
+          </View>
           <KeyboardAvoidingView
             style={styles.authBox}
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
