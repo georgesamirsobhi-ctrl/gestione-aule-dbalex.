@@ -57,6 +57,7 @@ import {
 import { salvaProfiloAulaStudio, useAulaStudioPrenotazioniAttive, salvaAulaStudioPrenotazioniAttive } from '@/components/aula-studio/aula-studio-data';
 import ConfigWizard from '@/components/config-wizard/config-wizard';
 import { BarraAggiornamentiApp, EditorVersioneApk } from '@/components/aggiornamenti-app';
+import { RiquadroInstallaApp, StrisciaIphone } from '@/components/installa-app';
 import { fasceOrarieAuleComeStringhe, useFasceOrarieAule } from '@/components/config-wizard/config-wizard-fasce-aule-data';
 import { useRegolePrenotazioneAule } from '@/components/config-wizard/config-wizard-regole-prenotazione-data';
 import { numArabo, dataArabo } from '@/utils/numeri-arabo';
@@ -472,8 +473,6 @@ const t = (key, lang, ...args) => {
       notaEliminaUtenteLista: "Eliminando un utente da qui lo elimini definitivamente: sia dalla lista (Firestore) sia dal suo accesso Firebase Authentication.",
       toccaRigaUtente: 'Tocca un utente per cambiare ruolo o eliminarlo',
       colonnaStatoEmail: 'Stato',
-      scaricaAppAndroidTitolo: 'Preferisci l\'app? Scaricala per Android',
-      scaricaAppAndroidPulsante: '📱 Scarica app Android (.apk)',
       manualiPulsanteLogin: 'Manuali',
       manualiSceltaTitolo: 'Manuali e guide',
       manualiGuidaInterattiva: 'Guida interattiva (Studenti, Insegnanti, Utenti)',
@@ -1013,8 +1012,6 @@ const t = (key, lang, ...args) => {
       notaEliminaUtenteLista: 'حذف مستخدم من هنا يحذفه نهائياً: من القائمة (Firestore) ومن حساب الدخول على Firebase Authentication.',
       toccaRigaUtente: 'اضغط على مستخدم لتغيير دوره أو حذفه',
       colonnaStatoEmail: 'الحالة',
-      scaricaAppAndroidTitolo: 'تفضل التطبيق؟ حمّله لنظام أندرويد',
-      scaricaAppAndroidPulsante: '📱 تحميل تطبيق أندرويد (.apk)',
       manualiPulsanteLogin: 'الأدلة',
       manualiSceltaTitolo: 'الأدلة والدلائل الإرشادية',
       manualiGuidaInterattiva: 'الدليل التفاعلي (الطلاب، المعلمون، المستخدمون)',
@@ -1706,8 +1703,6 @@ export default function App() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [mostraPassword, setMostraPassword] = useState(false);
-  const [showDownloadChoice, setShowDownloadChoice] = useState(false);
-  const [showQrCode, setShowQrCode] = useState(false);
   const [showManualiChoice, setShowManualiChoice] = useState(false);
   const [manualeInCaricamento, setManualeInCaricamento] = useState(null); // 'it' | 'ar' | null, mostra un piccolo indicatore mentre si recupera il file da Firestore
 
@@ -4596,68 +4591,8 @@ export default function App() {
                 <AppLogo style={Platform.OS === 'web' ? { width: 300, height: 104, alignSelf: 'center' } : { width: '82%', maxWidth: 300, aspectRatio: 300 / 104, alignSelf: 'center' }} />
               )}
               <Text style={[styles.appName, Platform.OS === 'android' && { marginTop: 4 }]}>{t('appName', lang)}</Text>
-              {Platform.OS === 'web' && (
-                <TouchableOpacity
-                  style={styles.androidDownloadBanner}
-                  onPress={() => {
-                    // Da un telefono Android scarica direttamente l'APK; da un computer mostra il QR code da inquadrare col telefono.
-                    if (typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent)) {
-                      Linking.openURL(APK_DOWNLOAD_URL);
-                    } else {
-                      setShowQrCode(true);
-                      setShowDownloadChoice(true);
-                    }
-                  }}
-                >
-                  <Text style={styles.androidDownloadBannerTitle}>{t('scaricaAppAndroidTitolo', lang)}</Text>
-                  <Text style={styles.androidDownloadBannerButton}>{t('scaricaAppAndroidPulsante', lang)}</Text>
-                </TouchableOpacity>
-              )}
-              {Platform.OS === 'web' && (
-                <Modal
-                  visible={showDownloadChoice}
-                  transparent
-                  animationType="fade"
-                  onRequestClose={() => { setShowDownloadChoice(false); setShowQrCode(false); }}
-                >
-                  <View style={qrStyles.overlay}>
-                    <View style={qrStyles.box}>
-                      {!showQrCode ? (
-                        <>
-                          <Text style={qrStyles.title}>{lang === 'ar' ? 'تحميل على:' : 'Scarica su:'}</Text>
-                          <TouchableOpacity
-                            style={qrStyles.choiceBtn}
-                            onPress={() => setShowQrCode(true)}
-                          >
-                            <Text style={qrStyles.choiceBtnText}>📱 Android (QR code)</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={qrStyles.closeBtn}
-                            onPress={() => setShowDownloadChoice(false)}
-                          >
-                            <Text style={qrStyles.closeBtnText}>{t('annulla', lang)}</Text>
-                          </TouchableOpacity>
-                        </>
-                      ) : (
-                        <>
-                          <Text style={qrStyles.title}>{lang === 'ar' ? 'امسح الرمز بهاتف الأندرويد' : 'Scansiona con il telefono Android'}</Text>
-                          <Image
-                            source={{ uri: `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(APK_DOWNLOAD_URL)}` }}
-                            style={qrStyles.qrImage}
-                          />
-                          <Text style={qrStyles.hint}>{lang === 'ar' ? 'رمز QR صالح دائمًا، حتى بعد تحديثات التطبيق.' : "Il QR è sempre valido, anche dopo gli aggiornamenti dell'app."}</Text>
-                          <TouchableOpacity
-                            style={qrStyles.closeBtn}
-                            onPress={() => { setShowDownloadChoice(false); setShowQrCode(false); }}
-                          >
-                            <Text style={qrStyles.closeBtnText}>{t('chiudiLabel', lang)}</Text>
-                          </TouchableOpacity>
-                        </>
-                      )}
-                    </View>
-                  </View>
-                </Modal>
-              )}
+              {/* Solo sul sito: APK per Android e istruzioni per iPhone */}
+              <RiquadroInstallaApp lang={lang as any} colors={colors as any} apkUrl={APK_DOWNLOAD_URL} />
               {blockedMessage ? <Text style={styles.blockedText}>{blockedMessage}</Text> : null}
               {isRegistering && <TextInput style={styles.input} placeholder={t('nomeCognome', lang)} placeholderTextColor={colors.placeholder} value={nome} onChangeText={setNome} />}
               <TextInput style={styles.input} placeholder={t('email', lang)} placeholderTextColor={colors.placeholder} keyboardType="email-address" autoCapitalize="none" value={email} onChangeText={setEmail} />
@@ -4956,6 +4891,7 @@ export default function App() {
 
       {/* Avvisi di aggiornamento dell'app (solo Android/iOS) */}
       <BarraAggiornamentiApp db={db} lang={lang as any} colors={colors as any} />
+      <StrisciaIphone lang={lang as any} colors={colors as any} apkUrl={APK_DOWNLOAD_URL} />
 
       {/* ==========================================================
           HEADER (con nome cliccabile per profilo personale)
@@ -8791,7 +8727,7 @@ const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     flex: 1,
     backgroundColor: colors.bg,
     paddingTop: ANDROID_STATUSBAR_HEIGHT,
-    ...(Platform.OS === 'web' ? ({ height: '100vh', maxHeight: '100vh', overflow: 'hidden' } as any) : {}),
+    ...(Platform.OS === 'web' ? ({ height: '100dvh', maxHeight: '100dvh', overflow: 'hidden' } as any) : {}),
   },
 
 
@@ -10241,26 +10177,6 @@ const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
   },
 
   // ---- Download Android banner ----
-  androidDownloadBanner: {
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.primary,
-    borderRadius: 12,
-    padding: 14,
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  androidDownloadBannerTitle: {
-    color: colors.textMuted,
-    fontSize: 13,
-    marginBottom: 8,
-    textAlign: 'center',
-  },
-  androidDownloadBannerButton: {
-    color: colors.primary,
-    fontSize: 15,
-    fontWeight: '700',
-  },
 
   // ---- App name ----
   appName: {
