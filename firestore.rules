@@ -5,7 +5,7 @@ rules_version = '2';
 // Principio: ogni collection ha regole proprie che rispecchiano i permessi
 // già usati nell'app (src/app/index.tsx, aula-studio-constants.ts). Le liste
 // di ruoli qui sotto DEVONO restare allineate a quelle funzioni:
-//   staffUtenti      -> puoGestireUtenti / puoModificareProfili / blocchi
+//   gestioneUtenti / modificaProfili / gestioneBlocchi -> puoGestireUtenti / puoModificareProfili / puoGestireBlocchi
 //   approvatori      -> puoApprovarePrenotazioni
 //   strutturaStaff   -> puoGestireAule
 //   classiStaff      -> puoGestireClassi
@@ -14,9 +14,11 @@ rules_version = '2';
 // Ogni gruppo accetta anche il permesso concesso dal Direttore nella tabella
 // permessi (campo permessiSovrascritti sul profilo utente).
 //
-// Restano aperti a tutti gli utenti autenticati solo i contatori posti di
-// Aula Studio (aggiornati dalle transazioni degli studenti) e le eventuali
-// collection non elencate qui sotto.
+// Il permesso del singolo utente vince sul ruolo in entrambi i sensi: concesso
+// (true) o tolto (false).
+//
+// Le collection NON elencate qui sotto sono chiuse a tutti.
+// Prova automatica: npm run test:regole (usa l'emulatore, mai i dati veri).
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -41,25 +43,47 @@ service cloud.firestore {
       return mioProfilo().get('role', 'utente');
     }
 
-    // Permesso concesso esplicitamente dal Direttore nella tabella permessi.
-    function haOverride(chiave) {
+    // Chi può vedere i dati della scuola: ha un profilo, non è bloccato e ha l'email
+    // verificata (oppure l'account gliel'ha creato la scuola).
+    // Il solo account Firebase, che chiunque può crearsi, NON basta.
+    function membro() {
+      return autenticato() && haProfilo()
+        && mioProfilo().get('bloccato', false) != true
+        && (request.auth.token.get('email_verified', false) == true
+            || mioProfilo().get('creatoDaGestore', false) == true);
+    }
+
+    function override(chiave) {
       let o = mioProfilo().get('permessiSovrascritti', null);
-      return o != null && o.get(chiave, false) == true;
+      return o == null ? null : o.get(chiave, null);
     }
 
-    // Utente autenticato con profilo e un ruolo tra quelli indicati, oppure con il permesso sovrascritto.
+    // Permesso effettivo: la scelta del Direttore sul singolo utente, altrimenti il ruolo.
     function ruoloOPermesso(ruoli, permesso) {
-      return autenticato() && haProfilo() && (mioRuolo() in ruoli || haOverride(permesso));
+      return membro() && permessoEffettivo(ruoli, permesso);
     }
 
-    function staffUtenti() {
-      return autenticato() && haProfilo() && (
-        mioRuolo() in ['gestore', 'economo', 'segreteria', 'segreteriaSBase',
-                       'presideIpi', 'vicePresideIpi', 'presideAbm', 'oratorio']
-        || haOverride('puoGestireUtenti')
-        || haOverride('puoModificareProfili')
-        || haOverride('puoGestireBlocchi')
-      );
+    // Come sopra ma senza il controllo membro(), da fare a parte: una regola può valutare
+    // al massimo 1000 espressioni e ripeterlo più volte le esaurisce.
+    function permessoEffettivo(ruoli, permesso) {
+      let scelta = override(permesso);
+      return scelta == null ? mioRuolo() in ruoli : scelta == true;
+    }
+
+    // Le tre funzioni seguenti vanno sempre precedute da membro().
+    function ruoliUfficio() {
+      return ['gestore', 'economo', 'segreteria', 'segreteriaSBase',
+              'presideIpi', 'vicePresideIpi', 'presideAbm', 'oratorio'];
+    }
+    function gestioneUtenti() {
+      return permessoEffettivo(ruoliUfficio(), 'puoGestireUtenti');
+    }
+    function gestioneBlocchi() {
+      return permessoEffettivo(ruoliUfficio(), 'puoGestireBlocchi');
+    }
+    function modificaProfili() {
+      return permessoEffettivo(['gestore', 'economo', 'segreteria', 'segreteriaSBase',
+                                'presideIpi', 'vicePresideIpi'], 'puoModificareProfili');
     }
 
     function approvatori() {
@@ -87,7 +111,7 @@ service cloud.firestore {
     }
 
     function direttore() {
-      return autenticato() && haProfilo() && mioRuolo() == 'gestore';
+      return membro() && mioRuolo() == 'gestore';
     }
 
     function puoAssegnarePermessi() {
@@ -124,7 +148,7 @@ service cloud.firestore {
     }
 
     // Conferma/rifiuto di una richiesta "sono un insegnante": Direttore e Segreterie
-    // (già coperti da staffUtenti) o chi ha il permesso speciale puoConfermareInsegnanti.
+    // (già coperti da modificaStaffConsentita) o chi ha il permesso speciale puoConfermareInsegnanti.
     function decisioneRichiestaInsegnante() {
       return ruoloOPermesso(['gestore', 'segreteria', 'segreteriaSBase'], 'puoConfermareInsegnanti')
         && resource.data.get('richiestaInsegnante', null) == 'in attesa'
@@ -134,35 +158,69 @@ service cloud.firestore {
         && request.resource.data.get('role', 'utente') in ['utente', 'studente', 'insegnante'];
     }
 
+    // Modifica del profilo di un altro da parte di chi gestisce gli utenti.
+    // Solo il Direttore nomina, cambia o blocca un Direttore; nessun altro cambia il proprio ruolo.
+    function modificaStaffConsentita(uid) {
+      let cambiati = campiCambiati();
+      let utenti = gestioneUtenti();
+      let profili = modificaProfili();
+      let blocchi = gestioneBlocchi();
+      return (utenti || profili || blocchi)
+        && (mioRuolo() == 'gestore' || (
+              request.resource.data.get('role', 'utente') != 'gestore'
+              && resource.data.get('role', 'utente') != 'gestore'
+              && !(uid == request.auth.uid && cambiati.hasAny(['role', 'bloccato', 'dataScadenza', 'creatoDaGestore']))
+            ))
+        && (utenti || profili || !cambiati.hasAny(['role', 'rolePersonalizzato']))
+        && (utenti || blocchi || !cambiati.hasAny(['bloccato']));
+    }
+
+    // Domini email ammessi (copia scritta dall'app a partire da allowed_domains, che ha id
+    // casuali e quindi non è consultabile dalle regole). Elenco assente o vuoto = tutti ammessi.
+    function dominioAmmesso() {
+      let percorso = /databases/$(database)/documents/configurazione/dominiConsentiti;
+      return !exists(percorso)
+        || get(percorso).data.domini.size() == 0
+        || request.auth.token.email.lower().split('@')[1] in get(percorso).data.domini;
+    }
+
     match /users/{uid} {
       // Molte funzioni (notifiche ai responsabili, liste insegnanti...) leggono gli altri utenti.
-      allow read: if autenticato();
+      // Il proprio profilo si legge sempre (serve prima della verifica email).
+      allow read: if membro() || (autenticato() && request.auth.uid == uid);
 
       // Registrazione: il nuovo utente crea il proprio documento solo come
       // 'utente' e senza privilegi. Lo staff crea gli utenti da "Aggiungi utente".
       allow create: if autenticato() && (
-        staffUtenti()
+        (membro() && gestioneUtenti()
+            && (request.resource.data.get('role', 'utente') != 'gestore' || direttore())
+            && (request.resource.data.get('permessiSovrascritti', null) == null || puoAssegnarePermessi()))
         || (request.auth.uid == uid
+            && dominioAmmesso()
+            && request.resource.data.email.lower() == request.auth.token.email.lower()
             && request.resource.data.role == 'utente'
             && !request.resource.data.keys().hasAny(['permessiSovrascritti', 'creatoDaGestore', 'bloccato'])
             && request.resource.data.get('rolePersonalizzato', null) == null
             && request.resource.data.get('dataScadenza', null) == null)
       );
 
-      allow update: if autenticato()
-        && (staffUtenti() || decisioneRichiestaInsegnante()
-            || (request.auth.uid == uid && aggiornamentoSeStessoConsentito()))
-        && (!campiCambiati().hasAny(['permessiSovrascritti']) || puoAssegnarePermessi());
+      // Tre casi separati: il proprio profilo, la gestione degli altri, i permessi speciali.
+      allow update: if autenticato() && request.auth.uid == uid && aggiornamentoSeStessoConsentito();
+      allow update: if membro() && !campiCambiati().hasAny(['permessiSovrascritti']) && modificaStaffConsentita(uid);
+      allow update: if decisioneRichiestaInsegnante();
+      allow update: if campiCambiati().hasOnly(['permessiSovrascritti']) && puoAssegnarePermessi();
 
       // L'eliminazione definitiva passa da api/delete-user.js (Admin SDK, non soggetto a queste regole).
-      allow delete: if staffUtenti();
+      allow delete: if membro() && gestioneUtenti() && uid != request.auth.uid
+        && (resource.data.get('role', 'utente') != 'gestore' || direttore());
     }
 
     // Il controllo dominio in fase di registrazione avviene PRIMA che l'utente
     // sia autenticato, quindi la lettura resta pubblica.
     match /allowed_domains/{id} {
       allow read: if true;
-      allow write: if staffUtenti() || ruoloOPermesso([], 'puoGestireDominiEmail');
+      allow write: if ruoloOPermesso(['gestore', 'economo', 'segreteria', 'segreteriaSBase',
+                                      'presideIpi', 'vicePresideIpi', 'presideAbm', 'oratorio'], 'puoGestireDominiEmail');
     }
 
     // ------------------------------------------------------------------
@@ -200,12 +258,12 @@ service cloud.firestore {
     // ------------------------------------------------------------------
 
     match /prenotazioni/{id} {
-      allow read: if autenticato();
+      allow read: if membro();
 
       // Ognuno prenota a proprio nome. Nasce "In attesa", salvo:
       //  - Direttore/Economo (approvazione automatica, RUOLI_AUTO_APPROVAZIONE);
       //  - blocco aula creato da chi gestisce le aule.
-      allow create: if autenticato()
+      allow create: if membro()
         && request.resource.data.utenteEmail == request.auth.token.email
         && (request.resource.data.stato == 'In attesa'
             || ruoloOPermesso(['gestore', 'economo'], '_nessuno')
@@ -215,11 +273,24 @@ service cloud.firestore {
       allow update: if approvatori();
 
       // Cancellare: il richiedente, chi approva, chi gestisce le aule (blocchi).
-      allow delete: if autenticato() && (
+      allow delete: if membro() && (
         resource.data.utenteEmail == request.auth.token.email
         || approvatori()
         || strutturaStaff()
+        || ruoloOPermesso(['gestore'], 'puoResettareDati')
       );
+    }
+
+    // Segnaposto delle fasce: impedisce due prenotazioni nello stesso istante
+    // (vedi src/utils/prenotazioni-aule.ts). Contiene solo l'id della prenotazione,
+    // che deve esistere ed essere di chi scrive.
+    match /prenotazioniSlot/{id} {
+      allow read: if membro();
+      allow create, update: if membro()
+        && request.resource.data.keys().hasOnly(['prenotazioneId'])
+        && request.resource.data.prenotazioneId is string
+        && getAfter(/databases/$(database)/documents/prenotazioni/$(request.resource.data.prenotazioneId)).data.utenteEmail == request.auth.token.email;
+      allow delete: if false;
     }
 
     // ------------------------------------------------------------------
@@ -227,9 +298,12 @@ service cloud.firestore {
     // ------------------------------------------------------------------
 
     match /manutenzione/{id} {
-      allow read: if autenticato();
-      allow create: if autenticato();
-      allow update, delete: if manutenzioneStaff();
+      allow read: if membro();
+      allow create: if membro()
+        && request.resource.data.utenteEmail == request.auth.token.email
+        && request.resource.data.stato == 'Da risolvere';
+      allow update: if manutenzioneStaff();
+      allow delete: if manutenzioneStaff() || ruoloOPermesso(['gestore'], 'puoResettareDati');
     }
 
     // ------------------------------------------------------------------
@@ -238,12 +312,12 @@ service cloud.firestore {
     // ------------------------------------------------------------------
 
     match /notifiche/{id} {
-      allow create: if autenticato();
-      // TEMPORANEO: le versioni vecchie dell'app leggono l'intera collection e filtrano
-      // sul telefono. Quando tutti avranno l'app nuova (query where utenteId == uid),
-      // sostituire questa riga con:
-      //   allow read: if autenticato() && resource.data.utenteId == request.auth.uid;
-      allow read: if autenticato();
+      allow create: if membro()
+        && request.resource.data.utenteId is string
+        && request.resource.data.letta == false
+        && request.resource.data.titolo is string && request.resource.data.titolo.size() <= 500
+        && request.resource.data.corpo is string && request.resource.data.corpo.size() <= 3000;
+      allow read: if autenticato() && resource.data.utenteId == request.auth.uid;
       allow delete: if autenticato() && resource.data.utenteId == request.auth.uid;
       allow update: if autenticato() && resource.data.utenteId == request.auth.uid
         && campiCambiati().hasOnly(['letta']);
@@ -255,7 +329,7 @@ service cloud.firestore {
     // ------------------------------------------------------------------
 
     match /registro_attivita/{id} {
-      allow create: if autenticato() && request.resource.data.userId == request.auth.uid;
+      allow create: if membro() && request.resource.data.userId == request.auth.uid;
       allow read: if ruoloOPermesso(['gestore', 'economo'], 'puoVedereRegistroAttivita');
       allow update, delete: if false;
     }
@@ -286,50 +360,93 @@ service cloud.firestore {
       return aulaStudioStaff() || ruoloOPermesso(['insegnante'], '_nessuno');
     }
 
-    // Promozione dalla lista d'attesa: quando uno studente cancella una
-    // prenotazione confermata, il suo client promuove il primo in attesa.
+    function contatore(dati) {
+      return /databases/$(database)/documents/aulaStudioContatori/$(dati.aulaId + '__' + dati.data + '__' + dati.fascia);
+    }
+
+    // Posti dell'aula (20 se non è mai stata configurata, come nell'app).
+    function postiAula(aulaId) {
+      let percorso = /databases/$(database)/documents/aulaStudioConfig/$(aulaId);
+      return exists(percorso) ? get(percorso).data.get('posti', 20) : 20;
+    }
+
+    // Una prenotazione "Confermata" vale solo se occupa davvero un posto: nella stessa
+    // operazione il contatore sale di 1 e resta entro i posti dell'aula.
+    function postoOccupatoDavvero(dati) {
+      let dopo = getAfter(contatore(dati)).data.confermate;
+      let prima = exists(contatore(dati)) ? get(contatore(dati)).data.confermate : 0;
+      return dopo == prima + 1 && dopo <= postiAula(dati.aulaId);
+    }
+
+    // Promozione dalla lista d'attesa: quando uno studente cancella una prenotazione
+    // confermata, la sua app promuove il primo in attesa. Nessuno può promuovere sé stesso.
     function soloPromozioneWaitlist() {
-      return campiCambiati().hasOnly(['stato'])
+      return membro() && campiCambiati().hasOnly(['stato'])
         && resource.data.stato == 'In attesa'
-        && request.resource.data.stato == 'Confermata';
+        && request.resource.data.stato == 'Confermata'
+        && resource.data.utenteUid != request.auth.uid
+        && getAfter(contatore(resource.data)).data.confermate <= postiAula(resource.data.aulaId);
+    }
+
+    // Classe#numero dello studente collegato (come calcolaChiaveStudente nell'app).
+    function mioChiaveStudente(numero) {
+      return mioProfilo().get('aulaStudioClasse', '').trim().upper().replace('\\s+', ' ') + '#' + numero;
+    }
+    function provvedimentoMio() {
+      return membro() && (
+        resource.data.chiaveStudente == mioChiaveStudente(string(mioProfilo().get('aulaStudioNumeroRegistro', '')).trim())
+        || resource.data.chiaveStudente == mioChiaveStudente(string(int(mioProfilo().get('aulaStudioNumeroRegistro', ''))))
+      );
     }
 
     match /aulaStudioPrenotazioni/{id} {
       // Servono a tutti: controllo doppie prenotazioni, posti, lista d'attesa.
-      allow read: if autenticato();
+      allow read: if membro();
 
       // Lo studente prenota solo a proprio nome; l'aggiunta manuale la fa l'appello.
-      allow create: if autenticato() && (
+      allow create: if membro() && (
         (request.resource.data.utenteUid == request.auth.uid
           && request.resource.data.prenotazioneManuale == false
           && request.resource.data.statoPresenza == 'Non verificato'
-          && request.resource.data.stato in ['Confermata', 'In attesa'])
+          && (request.resource.data.stato == 'In attesa'
+              || (request.resource.data.stato == 'Confermata' && postoOccupatoDavvero(request.resource.data))))
         || appelloAulaStudio()
       );
 
-      allow update: if appelloAulaStudio() || (autenticato() && soloPromozioneWaitlist());
+      allow update: if appelloAulaStudio() || soloPromozioneWaitlist();
 
       allow delete: if appelloAulaStudio()
-        || (autenticato() && resource.data.utenteUid == request.auth.uid);
+        || (membro() && resource.data.utenteUid == request.auth.uid);
     }
 
-    // Contatori posti: aggiornati nelle transazioni di prenotazione/cancellazione degli studenti.
+    // Contatori posti: aggiornati nelle transazioni di prenotazione/cancellazione degli studenti,
+    // sempre di un posto alla volta e mai sotto zero.
     match /aulaStudioContatori/{id} {
-      allow read, write: if autenticato();
+      allow read: if membro();
+      allow create: if membro()
+        && request.resource.data.keys().hasOnly(['confermate'])
+        && request.resource.data.confermate is int
+        && request.resource.data.confermate in [0, 1];
+      allow update: if membro()
+        && request.resource.data.keys().hasOnly(['confermate'])
+        && request.resource.data.confermate is int
+        && request.resource.data.confermate >= 0
+        && request.resource.data.confermate - resource.data.confermate in [-1, 0, 1];
+      allow delete: if false;
     }
 
     match /aulaStudioTurni/{id} {
-      allow read: if autenticato();
+      allow read: if membro();
 
       // L'insegnante chiede un turno a proprio nome; il responsabile può assegnarlo già confermato.
       allow create: if aulaStudioStaff()
-        || (autenticato()
+        || (membro()
             && request.resource.data.insegnanteUid == request.auth.uid
             && request.resource.data.stato == 'in attesa');
 
       // Conferma/rifiuto: responsabili. Scadenza automatica: qualunque client che la rileva.
       allow update: if aulaStudioStaff()
-        || (autenticato()
+        || (membro()
             && campiCambiati().hasOnly(['stato'])
             && resource.data.stato == 'in attesa'
             && request.resource.data.stato == 'scaduta');
@@ -339,32 +456,20 @@ service cloud.firestore {
 
     // Pallini rossi: li dà l'appello, li toglie solo chi gestisce Aula Studio.
     match /aulaStudioSanzioni/{id} {
-      allow read: if autenticato();
+      // Lo studente vede solo i propri.
+      allow read: if appelloAulaStudio() || provvedimentoMio();
       allow create: if appelloAulaStudio();
       allow update, delete: if aulaStudioStaff();
     }
 
     // Blocchi (provvedimenti al terzo pallino), decisi durante l'appello.
     match /aulaStudioBlocchi/{id} {
-      allow read: if autenticato();
+      // Lo studente vede solo i propri.
+      allow read: if appelloAulaStudio() || provvedimentoMio();
       allow create, delete: if appelloAulaStudio();
       allow update: if aulaStudioStaff();
     }
 
-    // ------------------------------------------------------------------
-    // Tutto il resto (incluse le collection operative di Aula Studio):
-    // invariato, basta essere autenticati. NB: le collection già regolate
-    // sopra vanno escluse qui, altrimenti questa regola le riaprirebbe
-    // (in Firestore basta UNA regola che consenta).
-    // ------------------------------------------------------------------
-
-    match /{collezione}/{documento=**} {
-      allow read, write: if autenticato() && !(collezione in [
-        'users', 'allowed_domains', 'aule', 'sezioni', 'classi', 'configurazione', 'manuali',
-        'prenotazioni', 'manutenzione', 'notifiche', 'registro_attivita',
-        'aulaStudioAule', 'aulaStudioConfig', 'aulaStudioPrenotazioni', 'aulaStudioContatori',
-        'aulaStudioTurni', 'aulaStudioSanzioni', 'aulaStudioBlocchi'
-      ]);
-    }
+    // Tutto il resto è chiuso: una collection nuova va aggiunta qui sopra con le sue regole.
   }
 }

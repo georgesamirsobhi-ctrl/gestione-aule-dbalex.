@@ -192,7 +192,8 @@ export async function salvaAulaStudioConfig(
  * distinto dai documenti di config per singola aula). Documento o campo
  * mancante → prenotazioni attive di default (nessuna migrazione richiesta).
  */
-export function useAulaStudioPrenotazioniAttive(db: Firestore): {
+/** utenteId: si ricollega dopo il login (prima il database rifiuta la lettura e non riprova da solo). */
+export function useAulaStudioPrenotazioniAttive(db: Firestore, utenteId?: string): {
   prenotazioniAttive: AulaStudioPrenotazioniAttive;
   caricamentoPrenotazioniAttive: boolean;
 } {
@@ -215,7 +216,7 @@ export function useAulaStudioPrenotazioniAttive(db: Firestore): {
       () => setCaricamentoPrenotazioniAttive(false)
     );
     return () => unsub();
-  }, [db]);
+  }, [db, utenteId]);
 
   return { prenotazioniAttive, caricamentoPrenotazioniAttive };
 }
@@ -462,12 +463,15 @@ export async function cancellaPrenotazioneAulaStudio(
 
   let candidatoRef: ReturnType<typeof doc> | null = null;
   let contatoreRef: ReturnType<typeof doc> | null = null;
+  let postiTotali = AULA_STUDIO_CONFIG_DEFAULT.posti;
   if (datiCancellata.stato === 'Confermata') {
     contatoreRef = doc(
       db,
       COLLEZIONI_AULA_STUDIO.CONTATORI,
       chiaveContatorePosti(datiCancellata.aulaId, datiCancellata.data, datiCancellata.fascia)
     );
+    const configSnap = await getDoc(doc(db, COLLEZIONI_AULA_STUDIO.CONFIG, datiCancellata.aulaId));
+    postiTotali = (configSnap.data() as any)?.posti ?? postiTotali;
     const q = query(
       collection(db, COLLEZIONI_AULA_STUDIO.PRENOTAZIONI),
       where('aulaId', '==', datiCancellata.aulaId),
@@ -495,11 +499,14 @@ export async function cancellaPrenotazioneAulaStudio(
       candSnap = await transaction.get(candidatoRef);
     }
     let confermateAttuali = 0;
-    const promozioneValida = !!(candSnap && candSnap.exists() && (candSnap.data() as any).stato === 'In attesa');
-    if (dati.stato === 'Confermata' && !promozioneValida && contatoreRef) {
+    if (dati.stato === 'Confermata' && contatoreRef) {
       const contatoreSnap = await transaction.get(contatoreRef);
       confermateAttuali = contatoreSnap.exists() ? (contatoreSnap.data().confermate as number) || 0 : 0;
     }
+    // Se i posti sono stati ridotti e i confermati sono ancora troppi, il posto liberato non si riassegna.
+    const promozioneValida =
+      !!(candSnap && candSnap.exists() && (candSnap.data() as any).stato === 'In attesa') &&
+      confermateAttuali > 0 && confermateAttuali <= postiTotali;
 
     // --- Scritture ---
     transaction.delete(prenRef);

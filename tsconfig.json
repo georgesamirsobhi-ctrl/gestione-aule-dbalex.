@@ -21,6 +21,7 @@
   ],
   "exclude": [
     "node_modules",
+    "tests",
     "src/components/app-tabs.tsx",
     "src/components/app-tabs.web.tsx"
   ]

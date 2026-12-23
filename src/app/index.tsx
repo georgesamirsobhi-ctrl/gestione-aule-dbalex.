@@ -16,7 +16,7 @@ import {
   signInWithEmailAndPassword,
   signOut
 } from 'firebase/auth';
-import { addDoc, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import { addDoc, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, getDocsFromServer, limit, onSnapshot, orderBy, query, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -61,6 +61,56 @@ import { RiquadroInstallaApp, StrisciaIphone } from '@/components/installa-app';
 import { fasceOrarieAuleComeStringhe, useFasceOrarieAule } from '@/components/config-wizard/config-wizard-fasce-aule-data';
 import { useRegolePrenotazioneAule } from '@/components/config-wizard/config-wizard-regole-prenotazione-data';
 import { numArabo, dataArabo } from '@/utils/numeri-arabo';
+import { avvisaErrore, mostraAlert } from '@/utils/avvisi';
+import { creaPrenotazioneAula, decidiPrenotazione, fasceSovrapposte } from '@/utils/prenotazioni-aule';
+import {
+  t,
+} from '@/i18n/testi';
+import {
+  getDynamicStyles,
+  getThemeColors,
+  qrStyles,
+} from '@/styles/stili-app';
+import {
+  dataLocale,
+  elencoGiorni,
+  generaDateRipetizione,
+} from '@/utils/date-app';
+import {
+  etichettaRuolo,
+  etichettaSezione,
+  etichettaTipoGuasto,
+  formattaDataOra,
+  formattaMeseAnno,
+  nomeGiornoSettimana,
+} from '@/utils/etichette';
+import {
+  inviaNotificaPush,
+  registraPushTokenDispositivo,
+} from '@/utils/notifiche-push';
+import {
+  RIGHE_TABELLA_PERMESSI,
+  RUOLI_TIPO_SEGRETERIA,
+  RUOLI_TUTTI,
+  deveCompletareProfilo,
+  puoApprovarePrenotazioni,
+  puoAssegnarePermessiRuoliPersonalizzati,
+  puoConfermareInsegnanti,
+  puoCreareRuoliPersonalizzati,
+  puoEsportarePrenotazioniSegnalazioni,
+  puoEsportareUtentiPrenotazioni,
+  puoGestireAule,
+  puoGestireClassi,
+  puoGestireDominiEmail,
+  puoGestireManuali,
+  puoGestireManutenzione,
+  puoGestireUtenti,
+  puoModificareProfili,
+  puoResettareDati,
+  puoVedereManualiAmministrativi,
+  puoVedereProfili,
+  puoVedereRegistroAttivita,
+} from '@/utils/permessi';
 import { traduciNomeClasseAr } from '@/utils/nomi-classi';
 import {
   annoClasse,
@@ -159,13 +209,6 @@ const ETICHETTE_CATEGORIE = {
 const MESI_MASSIMI_PRENOTAZIONE = 2;
 const MESI_MASSIMI_RIPETIZIONE = 12;
 
-const ANDROID_STATUSBAR_HEIGHT = Platform.OS === 'android' ? (StatusBar.currentHeight || 24) : 0;
-const FONT_FAMILY = Platform.select({
-  web: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
-  android: 'sans-serif',
-  default: 'System'
-});
-
 /** Elenco classi predefinite (modificabili in futuro da Segreteria/Direttore) */
 const CLASSI_DISPONIBILI = [
   '1A','1B','1C','1D','1E',
@@ -177,19 +220,15 @@ const CLASSI_DISPONIBILI = [
 
 /** Genera automaticamente gli anni scolastici da quest'anno a +5 anni */
 const generaAnniScolastici = () => {
-  const annoCorrente = new Date().getFullYear();
-  const anni: string[] = [];
-  for (let i = 0; i <= 5; i++) {
-    const anno = annoCorrente + i;
-    anni.push(`${anno}-${anno + 1}`);
-  }
-  return anni;
+  const inizio = Number(annoScolasticoAttuale().split('-')[0]);
+  return Array.from({ length: 6 }, (_, i) => `${inizio + i}-${inizio + i + 1}`);
 };
 
-/** Anno scolastico corrente calcolato automaticamente (si aggiorna da solo ogni anno) */
+/** Anno scolastico in corso: cambia ad agosto (a gennaio 2027 è ancora 2026-2027). */
 const annoScolasticoAttuale = () => {
-  const annoCorrente = new Date().getFullYear();
-  return `${annoCorrente}-${annoCorrente + 1}`;
+  const oggi = new Date();
+  const inizio = oggi.getMonth() >= 7 ? oggi.getFullYear() : oggi.getFullYear() - 1;
+  return `${inizio}-${inizio + 1}`;
 };
 
 /** Calcola l'età a partire dalla data di nascita (formato YYYY-MM-DD) */
@@ -205,1283 +244,6 @@ const calcolaEta = (dataNascita) => {
   return eta;
 };
 
-const RUOLI_TIPO_SEGRETERIA = ['segreteria', 'segreteriaSBase', 'presideIpi', 'vicePresideIpi', 'presideAbm', 'oratorio'];
-// 'studente' e 'insegnante' sono ora ruoli veri e propri, selezionabili come tutti gli altri.
-// Solo questi ruoli passano dalla schermata "Completa profilo" (scelta Studente/Insegnante),
-// che sovrascrive il ruolo: un ruolo assegnato dal gestore (es. Economo, Assistente
-// Aula Studio) non deve mai essere rimpiazzato da quella scelta.
-const RUOLI_CON_SCELTA_TIPO = ['utente', 'studente', 'insegnante'];
-const deveCompletareProfilo = (dati) =>
-  !dati.profiloCompleto && RUOLI_CON_SCELTA_TIPO.includes(dati.role || 'utente') && !dati.rolePersonalizzato;
-const RUOLI_TUTTI = ['utente', 'TEVT', 'segreteriaTevt', 'studente', 'insegnante', 'gestore', 'economo', ...RUOLI_TIPO_SEGRETERIA, 'manutentore', RUOLO_ASSISTENTE_AULA_STUDIO_IPI, RUOLO_ASSISTENTE_AULA_STUDIO_MEDIE];
-
-// Funzioni di permesso esistenti
-// Direttore (gestore) ed Economo hanno accesso totale. Restano solo del Direttore: reset dati,
-// assegnazione permessi ai ruoli personalizzati e caricamento dei manuali.
-const puoGestireUtenti = (ruolo) => ruolo === 'gestore' || ruolo === 'economo' || RUOLI_TIPO_SEGRETERIA.includes(ruolo);
-const puoGestireDominiEmail = (ruolo) => ruolo === 'gestore' || ruolo === 'economo' || RUOLI_TIPO_SEGRETERIA.includes(ruolo);
-// "Ha accesso alla sezione Gestione prenotazioni". CHI può approvare QUALE prenotazione lo decide
-// src/utils/regole-approvazione.ts (reparto, classe, orario). TEVT e Segreteria TEVT approvano solo il loro.
-const puoApprovarePrenotazioni = (ruolo) =>
-  ruolo === 'gestore' || ruolo === 'economo' || ruolo === 'TEVT' || ruolo === 'segreteriaTevt' || RUOLI_TIPO_SEGRETERIA.includes(ruolo);
-const puoGestireAule = (ruolo) => ruolo === 'gestore' || RUOLI_TIPO_SEGRETERIA.includes(ruolo) || ruolo === 'economo';
-const puoPrenotareAule = (ruolo) => !!ruolo;
-const puoSegnalareGuasto = (ruolo) => !!ruolo;
-const puoGestireManutenzione = (ruolo) => ruolo === 'gestore' || ruolo === 'economo' || ruolo === 'manutentore';
-const puoEsportareUtentiPrenotazioni = (ruolo) => ruolo === 'gestore' || ruolo === 'economo' || RUOLI_TIPO_SEGRETERIA.includes(ruolo);
-const puoEsportarePrenotazioniSegnalazioni = (ruolo) => ruolo === 'gestore' || ruolo === 'economo';
-const puoResettareDati = (ruolo) => ruolo === 'gestore';
-const puoVedereRegistroAttivita = (ruolo) => ruolo === 'gestore' || ruolo === 'economo';
-
-// NUOVE FUNZIONI PER PROFILI E CLASSI
-const puoVedereProfili = (ruolo) => 
-  ruolo === 'gestore' || 
-  ruolo === 'economo' ||
-  RUOLI_TIPO_SEGRETERIA.includes(ruolo) ||
-  ruolo === 'presideAbm' ||
-  ruolo === 'oratorio';
-
-const puoModificareProfili = (ruolo) =>
-  ruolo === 'gestore' ||
-  ruolo === 'economo' ||
-  ruolo === 'segreteria' ||
-  ruolo === 'segreteriaSBase' ||
-  ruolo === 'presideIpi' ||
-  ruolo === 'vicePresideIpi';
-
-const puoGestireClassi = (ruolo) =>
-  ruolo === 'gestore' || ruolo === 'economo' || ruolo === 'segreteria' || ruolo === 'segreteriaSBase';
-
-// Conferma (o rifiuta) chi, nella schermata "Completa profilo", dichiara di essere insegnante:
-// finché non è confermato resta "utente". Di default Direttore e Segreterie; assegnabile ad
-// altri dalla tabella permessi (Impostazioni Avanzate).
-const puoConfermareInsegnanti = (ruolo) =>
-  ruolo === 'gestore' || ruolo === 'segreteria' || ruolo === 'segreteriaSBase';
-
-const puoCreareRuoliPersonalizzati = (ruolo) =>
-  ruolo === 'gestore' || ruolo === 'economo' || RUOLI_TIPO_SEGRETERIA.includes(ruolo);
-
-const puoAssegnarePermessiRuoliPersonalizzati = (ruolo) =>
-  ruolo === 'gestore';
-
-// Carica/sostituisce i due manuali amministrativi (IT/AR) mostrati come
-// download nella schermata di accesso — riservato al gestore, come il reset dati.
-const puoGestireManuali = (ruolo) => ruolo === 'gestore';
-
-// Vede i due manuali amministrativi (IT/AR) come scelte di download nel
-// pulsante "Manuali": gestore + staff di segreteria/direzione, che sono già
-// gli stessi ruoli che gestiscono utenti e prenotazioni. Tutti gli altri
-// ruoli (studenti, insegnanti, TEVT, utente generico) vedono nello stesso
-// pulsante solo la guida interattiva, non i manuali amministrativi.
-const puoVedereManualiAmministrativi = (ruolo) => ruolo === 'gestore' || ruolo === 'economo' || RUOLI_TIPO_SEGRETERIA.includes(ruolo);
-
-// Configurazione righe della tabella permessi (Impostazioni Avanzate).
-// Ogni riga rappresenta un singolo permesso, raggruppato per categoria.
-const RIGHE_TABELLA_PERMESSI = [
-  { categoriaKey: 'sezStruttura', permessoKey: 'puoGestireAule', label: 'Gestire sezioni e aule', labelAr: 'إدارة الأقسام والقاعات', defaultFn: puoGestireAule },
-  { categoriaKey: 'sezPrenotazioni', permessoKey: 'puoApprovarePrenotazioni', label: 'Approvare/rifiutare prenotazioni', labelAr: 'الموافقة على الحجوزات أو رفضها', defaultFn: puoApprovarePrenotazioni },
-  { categoriaKey: 'sezManutenzione', permessoKey: 'puoGestireManutenzione', label: 'Gestire segnalazioni (stati, diario)', labelAr: 'إدارة البلاغات (الحالات، السجل اليومي)', defaultFn: puoGestireManutenzione },
-  { categoriaKey: 'sezUtentiDomini', permessoKey: 'puoGestireUtenti', label: 'Gestire utenti (aggiungere, modificare ruoli, eliminare)', labelAr: 'إدارة المستخدمين (إضافة، تعديل الأدوار، حذف)', defaultFn: puoGestireUtenti },
-  { categoriaKey: 'sezUtentiDomini', permessoKey: 'puoGestireDominiEmail', label: 'Gestire domini email consentiti', labelAr: 'إدارة نطاقات البريد الإلكتروني المسموح بها', defaultFn: puoGestireDominiEmail },
-  { categoriaKey: 'sezUtentiDomini', permessoKey: 'puoConfermareInsegnanti', label: 'Confermare o rifiutare le richieste di chi si registra come insegnante', labelAr: 'تأكيد أو رفض طلبات من يسجّل كمعلم', defaultFn: puoConfermareInsegnanti },
-  { categoriaKey: 'sezBlocchi', permessoKey: 'puoGestireBlocchi', label: 'Bloccare/sbloccare utenti', labelAr: 'حظر/إلغاء حظر المستخدمين', defaultFn: puoGestireUtenti },
-  { categoriaKey: 'sezReset', permessoKey: 'puoResettareDati', label: 'Eseguire reset dei dati (prenotazioni, manutenzione)', labelAr: 'إعادة تعيين البيانات (الحجوزات، الصيانة)', defaultFn: puoResettareDati },
-  { categoriaKey: 'sezEsportazione', permessoKey: 'puoEsportareUtentiPrenotazioni', label: 'Esportare utenti e prenotazioni', labelAr: 'تصدير المستخدمين والحجوزات', defaultFn: puoEsportareUtentiPrenotazioni },
-  { categoriaKey: 'sezEsportazione', permessoKey: 'puoEsportarePrenotazioniSegnalazioni', label: 'Esportare prenotazioni e segnalazioni di manutenzione', labelAr: 'تصدير الحجوزات وبلاغات الصيانة', defaultFn: puoEsportarePrenotazioniSegnalazioni },
-  { categoriaKey: 'registroAttivita', permessoKey: 'puoVedereRegistroAttivita', label: 'Vedere ed esportare il registro attività', labelAr: 'عرض وتصدير سجل النشاط', defaultFn: puoVedereRegistroAttivita },
-  { categoriaKey: 'profili', permessoKey: 'puoVedereProfili', label: 'Visualizzare la sezione Profili', labelAr: 'عرض قسم الملفات الشخصية', defaultFn: puoVedereProfili },
-  { categoriaKey: 'profili', permessoKey: 'puoModificareProfili', label: 'Modificare i profili altrui', labelAr: 'تعديل ملفات المستخدمين الآخرين', defaultFn: puoModificareProfili },
-  { categoriaKey: 'classi', permessoKey: 'puoGestireClassi', label: 'Gestire le classi (in Impostazioni)', labelAr: 'إدارة الفصول (في الإعدادات)', defaultFn: puoGestireClassi },
-  { categoriaKey: 'sezRuoliPersonalizzati', permessoKey: 'puoCreareRuoliPersonalizzati', label: 'Creare ruoli personalizzati (in Aggiungi Utente)', labelAr: 'إنشاء أدوار مخصّصة (في إضافة مستخدم)', defaultFn: puoCreareRuoliPersonalizzati },
-  { categoriaKey: 'sezRuoliPersonalizzati', permessoKey: 'puoAssegnarePermessiRuoliPersonalizzati', label: 'Assegnare permessi a ruoli personalizzati', labelAr: 'تعيين صلاحيات للأدوار المخصّصة', defaultFn: puoAssegnarePermessiRuoliPersonalizzati },
-  { categoriaKey: 'sezAulaStudio', permessoKey: 'puoGestireAulaStudio', label: 'Gestire Aula Studio (appello, pallini, sanzioni, impostazioni)', labelAr: 'إدارة قاعة الدراسة (الحضور، النقاط، العقوبات، الإعدادات)', defaultFn: puoGestireAulaStudio },
-  { categoriaKey: 'sezManuali', permessoKey: 'puoGestireManuali', label: 'Caricare i manuali amministrativi (IT/AR) mostrati nella schermata di accesso', labelAr: 'رفع الأدلة الإدارية (إيطالي/عربي) الظاهرة في شاشة الدخول', defaultFn: puoGestireManuali },
-  { categoriaKey: 'sezManuali', permessoKey: 'puoVedereManualiAmministrativi', label: 'Vedere i manuali amministrativi (IT/AR) tra le scelte del pulsante "Manuali"', labelAr: 'رؤية الأدلة الإدارية (إيطالي/عربي) ضمن خيارات زر "الأدلة"', defaultFn: puoVedereManualiAmministrativi }
-];
-
-const NOMI_MESI = {
-  it: {
-    '01': 'Gennaio', '02': 'Febbraio', '03': 'Marzo', '04': 'Aprile',
-    '05': 'Maggio', '06': 'Giugno', '07': 'Luglio', '08': 'Agosto',
-    '09': 'Settembre', '10': 'Ottobre', '11': 'Novembre', '12': 'Dicembre'
-  },
-  ar: {
-    '01': 'يناير', '02': 'فبراير', '03': 'مارس', '04': 'أبريل',
-    '05': 'مايو', '06': 'يونيو', '07': 'يوليو', '08': 'أغسطس',
-    '09': 'سبتمبر', '10': 'أكتوبر', '11': 'نوفمبر', '12': 'ديسمبر'
-  }
-};
-
-const formattaMeseAnno = (ym, currentLang) => {
-  if (!ym) return '';
-  const [anno, mese] = ym.split('-');
-  const mesi = NOMI_MESI[currentLang] || NOMI_MESI['it'];
-  return `${mesi[mese] || mese} ${numArabo(anno, currentLang)}`;
-};
-
-const formattaDataOra = (iso, currentLang) => {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  const gg = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const aaaa = d.getFullYear();
-  const hh = String(d.getHours()).padStart(2, '0');
-  const min = String(d.getMinutes()).padStart(2, '0');
-  const testo = `${gg}/${mm}/${aaaa} ${hh}:${min}`;
-  return numArabo(testo, currentLang);
-};
-
-const etichettaRuolo = (ruolo, currentLang) => {
-  if (ruolo === 'studente') return currentLang === 'ar' ? 'طالب' : 'STUDENTE';
-  if (ruolo === 'insegnante') return currentLang === 'ar' ? 'معلم' : 'INSEGNANTE';
-  if (ruolo === 'gestore') return currentLang === 'ar' ? 'المدير' : 'DIRETTORE';
-  if (ruolo === 'manutentore') return currentLang === 'ar' ? 'الصيانة / تقنية المعلومات' : 'MANUTENTORE / IT';
-  if (ruolo === 'economo') return currentLang === 'ar' ? 'أمين الصندوق' : 'ECONOMO';
-  if (ruolo === 'segreteria') return currentLang === 'ar' ? 'السكرتارية IPI' : 'SEGRETERIA IPI';
-  if (ruolo === 'segreteriaSBase') return currentLang === 'ar' ? 'سكرتارية المدرسة الأساسية' : 'SEGRETERIA S. BASE';
-  if (ruolo === 'presideIpi') return currentLang === 'ar' ? 'مدير المعهد IPI' : 'PRESIDE IPI';
-  if (ruolo === 'vicePresideIpi') return currentLang === 'ar' ? 'نائب مدير المعهد IPI' : 'VICE PRESIDE IPI';
-  if (ruolo === 'presideAbm') return currentLang === 'ar' ? 'مدير المدرسة الأساسية' : 'PRESIDE S. BASE';
-  if (ruolo === 'oratorio') return currentLang === 'ar' ? 'الأوراتوريو' : 'ORATORIO';
-  if (ruolo === 'TEVT') return currentLang === 'ar' ? 'TEVT' : 'TEVT';
-  if (ruolo === 'segreteriaTevt') return currentLang === 'ar' ? 'سكرتارية TEVT' : 'SEGRETERIA TEVT';
-  if (ruolo === RUOLO_ASSISTENTE_AULA_STUDIO_IPI) return currentLang === 'ar' ? 'مساعد قاعة الدراسة - المعهد الصناعي' : 'ASSISTENTE AULA STUDIO IPI';
-  if (ruolo === RUOLO_ASSISTENTE_AULA_STUDIO_MEDIE) return currentLang === 'ar' ? 'مساعد قاعة الدراسة - الإعدادية' : 'ASSISTENTE AULA STUDIO MEDIE';
-  return currentLang === 'ar' ? 'مستخدم' : 'UTENTE';
-};
-
-const SEZIONI_TRADUZIONI_AR = {
-  'Scuola Base': 'التعليم الأساسي',
-  'Scuola Media': 'المدرسة الاعدادية',
-  'Scuola Professionale': 'المعهد الصناعى',
-  'TEVT': 'TEVT',
-  'Comuni': 'مناطق مشتركة'
-};
-const etichettaSezione = (nome, currentLang) => {
-  if (!nome) return nome;
-  if (currentLang === 'ar' && SEZIONI_TRADUZIONI_AR[nome]) return SEZIONI_TRADUZIONI_AR[nome];
-  return nome;
-};
-
-const etichettaTipoGuasto = (tipo, currentLang) =>
-  tipo === 'elettrico' ? t('elettrico', currentLang)
-  : tipo === 'informatico' ? t('informatico', currentLang)
-  : tipo === 'strutturale' ? t('strutturale', currentLang)
-  : t('altroTipoGuasto', currentLang);
-
-const GIORNI_SETTIMANA = {
-  it: ['Domenica', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato'],
-  ar: ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت']
-};
-
-const nomeGiornoSettimana = (dataStr, currentLang) => {
-  if (!dataStr) return '';
-  const d = new Date(dataStr + 'T00:00:00');
-  const giorni = GIORNI_SETTIMANA[currentLang] || GIORNI_SETTIMANA['it'];
-  return giorni[d.getDay()];
-};
-
-const generaDateRipetizione = (dataInizioObj, dataFineStr) => {
-  const risultato: string[] = [];
-  if (!dataFineStr) return risultato;
-  let corrente = new Date(dataInizioObj);
-  const fine = new Date(dataFineStr + 'T00:00:00');
-  let sicurezza = 0;
-  while (corrente <= fine && sicurezza < 104) {
-    risultato.push(corrente.toISOString().split('T')[0]);
-    corrente = new Date(corrente);
-    corrente.setDate(corrente.getDate() + 7);
-    sicurezza++;
-  }
-  return risultato;
-};
-
-const t = (key, lang, ...args) => {
-  const dict = {
-    it: {
-      appName: 'Gestione Aule DBALEX',
-      nomeCognome: 'Nome e Cognome',
-      email: 'Email',
-      password: 'Password',
-      registrati: 'Registrati',
-      accedi: 'Accedi',
-      haiAccountAccedi: 'Hai un account? Accedi',
-      nonHaiAccesso: "Non hai accesso a questa applicazione",
-      esci: 'Esci',
-      ruolo: 'Ruolo',
-      verifEmailTitle: 'Verifica la tua email',
-      verifEmailText: (emailUser) => `Abbiamo inviato un'email di conferma a\n${emailUser}.\nApri il link ricevuto per attivare l'account, poi torna qui.`,
-      hoVerificato: 'Ho verificato, continua',
-      nonRicevutoEmail: "Non hai ricevuto l'email? Invia di nuovo",
-      navHome: 'Home',
-      navCalendario: 'Calendario',
-      navGestione: 'Gestione Prenotazioni',
-      navUtenti: 'Utenti',
-      navImpostazioni: 'Impostazioni',
-      aggiungiSezione: '+ Aggiungi Sezione',
-      nomeNuovaSezione: 'Nome nuova sezione',
-      nomeNuovaSezioneAr: 'Nome sezione in arabo (opzionale)',
-      nomeSezioneAr: 'Nome sezione in arabo (opzionale)',
-      modificaSezioneTitolo: 'Modifica Sezione',
-      nomeSezioneLabel: 'Nome Sezione:',
-      elimina: '✕',
-      modifica: 'Modifica',
-      fine: 'Fine',
-      prenota: 'Prenota',
-      aggiungiAula: '+ Aggiungi Aula',
-      capienza: 'Capienza',
-      calendarioPubblico: 'Calendario Pubblico',
-      prenotazioniPassate: (count) => `Prenotazioni passate (${count})`,
-      tua: (stato) => `TUA (${stato})`,
-      occupata: 'OCCUPATA',
-      nessunaPrenotazione: 'Nessuna prenotazione in questa categoria.',
-      inAttesa: 'In attesa',
-      approvata: 'Approvata',
-      rifiutata: 'Rifiutata',
-      tutte: 'Tutte',
-      approva: 'Approva',
-      rifiuta: 'Rifiuta',
-      utente: 'Utente',
-      data: 'Data',
-      ore: 'Ore',
-      motivo: 'Motivo',
-      classe: 'Classe',
-      partecipanti: 'Partecipanti',
-      stato: 'Stato',
-      filtraPerUtente: 'Filtra per utente',
-      filtraPerAula: 'Filtra per aula',
-      filtraPerData: 'Filtra per data (AAAA-MM-GG)',
-      aula: 'Aula',
-      orario: 'Orario',
-      azioni: 'Azioni',
-      utentiEDomini: 'Utenti e Domini',
-      listaAggiuntaUtenti: 'Lista e Aggiunta Utenti',
-      permessiDomini: 'Permessi Domini',
-      nome: 'Nome',
-      cercaUtente: 'Cerca Utente (nome o email)',
-      aggiungiUtente: '+ Aggiungi Utente',
-      notaUtenteManuale: "Nota: L'aggiunta manuale inserisce l'utente nel database per la gestione dei ruoli. L'utente deve comunque registrarsi e creare una password.",
-      inserisciNomeEmailPassword: 'Inserisci nome, email e password',
-      passwordTroppoCorta: 'La password deve avere almeno 6 caratteri',
-      accountCreatoConSuccesso: 'Account creato con successo',
-      erroreCreazioneAccount: 'Errore nella creazione dell\'account',
-      notaUtenteManualeBypass: "Il Gestore può creare account con qualsiasi email, anche fuori dai domini consentiti. All'utente arriverà un'email con un link per impostare la password; non è richiesta un'ulteriore verifica email.",
-      eliminaUtenteAzione: 'Elimina',
-      confermaEliminaUtenteMessaggio: (nome) => `Vuoi eliminare definitivamente ${nome}? Verrà rimosso sia dall'app sia dall'accesso Firebase: l'operazione non è reversibile.`,
-      utenteRimossoDallaLista: "Utente eliminato definitivamente, sia dall'app che dall'accesso Firebase.",
-      notaEliminaUtenteLista: "Eliminando un utente da qui lo elimini definitivamente: sia dalla lista (Firestore) sia dal suo accesso Firebase Authentication.",
-      toccaRigaUtente: 'Tocca un utente per cambiare ruolo o eliminarlo',
-      colonnaStatoEmail: 'Stato',
-      manualiPulsanteLogin: 'Manuali',
-      manualiSceltaTitolo: 'Manuali e guide',
-      manualiGuidaInterattiva: 'Guida interattiva (Studenti, Insegnanti, Utenti)',
-      manualiScaricaAmminIt: 'Manuale Amministrativo (Italiano)',
-      manualiScaricaAmminAr: 'Manuale Amministrativo (Arabo)',
-      menuManuali: 'Manuali',
-      manualiImpostazioniSottotitolo: 'Carica qui i file mostrati nel pulsante "Manuali" della schermata di accesso. Chi non carica nulla, il pulsante mostra comunque la versione predefinita.',
-      manualiTitoloIt: 'Manuale Amministrativo — Italiano',
-      manualiTitoloAr: 'Manuale Amministrativo — Arabo',
-      manualiCaricaNuovo: 'Carica nuovo file (.pdf)',
-      manualiSostituisci: 'Sostituisci file',
-      manualiUltimoAggiornamento: (data) => `Ultimo aggiornamento: ${data}`,
-      manualiNessunFileCaricato: 'Nessun file caricato: viene usata la versione predefinita.',
-      manualiCaricamentoInCorso: 'Caricamento in corso…',
-      manualiCaricatoConSuccesso: 'File caricato con successo.',
-      manualiErroreCaricamento: 'Errore durante il caricamento. Riprova.',
-      manualiFormatoNonValido: 'Seleziona un file PDF (.pdf).',
-      manualiFileTroppoGrande: 'Il file è troppo grande (massimo 700 KB).',
-      manualiVerificaCaricamento: 'Controllo del file caricato…',
-      emailVerificata: '✓ Attivo',
-      emailNonVerificataBadge: '✕ Email non verificata',
-      invitoInAttesa: '⏳ Invito in attesa',
-      generaPassword: 'Genera',
-      inviaInvito: 'Invia invito',
-      rinviaInvito: 'Rinvia invito',
-      invitoRinviato: "Email di invito inviata di nuovo",
-      cambiaRuolo: 'Cambia Ruolo',
-      aggiungiDominio: '+ Aggiungi Dominio',
-      nessunDominio: 'Nessun dominio impostato: la registrazione è aperta a qualsiasi email.',
-      classi: 'Classi',
-      gestioneClassi: 'Gestione Classi',
-      aggiungiClasse: '+ Aggiungi Classe',
-      salvaClasse: 'Salva',
-      annullaModifica: 'Annulla',
-      nessunaClasse: 'Nessuna classe impostata.',
-      confermaEliminazioneClasse: 'Eliminare questa classe? Non sarà più selezionabile per nuovi profili.',
-      generaAnnoScolastico: 'Genera anno scolastico',
-      rimuovi: '✕',
-      dataMaxMesi: (mesi) => `Data (max ${mesi} mesi da oggi):`,
-      fasceOrarie: 'Fasce Orarie (selezione multipla):',
-      motivoUso: "Motivo dell'uso:",
-      motivoObbligatorio: 'Motivo (obbligatorio)',
-      insegnanteRiferimento: 'Insegnante di riferimento (facoltativo):',
-      insegnanteRiferimentoPlaceholder: 'Nome insegnante (facoltativo)',
-      nomeClasse: 'Nome della classe:',
-      classeObbligatoriaCFP: 'Classe (obbligatorio per Scuola Professionale)',
-      nomiPartecipanti: 'Nomi dei partecipanti:',
-      aggiungiPartecipante: '+ Aggiungi partecipante',
-      confermaPrenotazione: 'Conferma prenotazione',
-      modificaAula: 'Modifica Aula',
-      nuovaAula: 'Nuova Aula',
-      salvaModifiche: 'Salva Modifiche',
-      creaAula: 'Crea Aula',
-      nomeAula: 'Nome Aula',
-      nomeAulaAr: 'Nome aula in arabo (opzionale)',
-      nomeAulaArPlaceholder: 'Nome aula in arabo (opzionale)',
-      accessoRiservato: 'Accesso riservato ai gestori',
-      annulla: 'Annulla',
-      cancella: 'Cancella',
-      conferma: 'Conferma',
-      attenzione: 'Attenzione',
-      compilaTuttiICampi: 'Compila tutti i campi.',
-      erroreDiAccesso: 'Errore di Accesso',
-      credenzialiNonValide: "Credenziali non valide. Assicurati che l'utente esista e che la password sia corretta (attenzione agli spazi).",
-      emailGiaRegistrata: 'Email già registrata',
-      errore: 'Errore',
-      emailInviataDiNuovo: "Email di verifica inviata di nuovo. Controlla anche lo spam.",
-      emailNonVerificataAncora: "L'email non risulta ancora verificata. Apri il link ricevuto e riprova.",
-      cancellata: 'Cancellata.',
-      sicuroDiCancellare: 'Sicuro di cancellare?',
-      haiGiaUnaRichiesta: "Hai già una richiesta/prenotazione per questa data e fascia oraria in un'altra aula.",
-      richiestaInviata: 'Richiesta Inviata!',
-      prenotazioneConfermataAuto: 'Prenotazione confermata!',
-      classiVoce: 'Classi',
-      classiConteggio: (n) => (n === 1 ? '1 classe' : `${n} classi`),
-      annoClasse: 'Anno:',
-      annoAuto: 'Auto',
-      classiGestiteDaImpostazioni: 'Le classi sono aule della voce fissa "Classi": nome, capienza e anno si modificano da Impostazioni → Classi; da qui puoi solo bloccarle.',
-      ripetiSettimanalmente: 'Ripeti ogni settimana',
-      finoAl: 'Fino al:',
-      ripetizioneRiepilogo: (n, giorno) => `Verranno create ${n} richieste, ogni ${giorno}.`,
-      dataFineRipetizioneObbligatoria: 'Seleziona fino a quando ripetere la prenotazione.',
-      avvisoAutorizzazioneSpeciale: "Superi il limite normale delle prenotazioni singole: questa richiesta necessita di un'autorizzazione speciale da parte del gestore. La richiesta seguirà comunque il normale iter di approvazione.",
-      prenotazioniSpeciali: 'Prenotazioni Speciali',
-      etichettaSpeciale: 'SPECIALE',
-      speciali: 'Speciali',
-      avvisoAnticipoInsufficienteTitolo: 'Troppo vicino alla data',
-      avvisoAnticipoInsufficiente: (giorni) => `Non puoi prenotare con meno di ${giorni} giorn${giorni === 1 ? 'o' : 'i'} di anticipo. Vuoi inviare comunque una richiesta speciale? Dovrà essere approvata esplicitamente da un responsabile prima di diventare una prenotazione valida.`,
-      inviaRichiestaSpeciale: 'Invia richiesta speciale',
-      motivoSpecialeAnticipoInsufficiente: 'Motivo: anticipo insufficiente',
-      motivoSpecialeRipetizioneOltreLimite: 'Motivo: ripetizione oltre il limite normale',
-      legendaNessunaAttesa: 'Nessuna in attesa',
-      legendaInAttesa: 'Prenotazioni in attesa',
-      torna: 'Indietro',
-      dataFineDeveEssereSuccessiva: "La data di fine deve essere successiva alla data d'inizio.",
-      richiesteRipetuteInviate: (n) => `${n} richieste inviate!`,
-      alcuneDateSaltate: (n) => ` (${n} date saltate perché l'aula era già occupata da un altro utente)`,
-      bloccaAula: 'Blocca',
-      passaATevtDopo16: 'Dopo le 16 passa al TEVT',
-      passaATevtSpiegazione: 'Fino alle 16 approvano Preside IPI, Vice Preside IPI e Segreteria IPI; dalle 16 in poi Responsabile TEVT e Segreteria TEVT (come le classi seconde).',
-      sospendiPrenotazioni: 'Sospendi',
-      riattivaPrenotazioni: 'Riattiva',
-      sospesaBadge: '⏸ Sospesa',
-      prenotazioniSospeseMessaggio: 'Le prenotazioni sono sospese: al momento non si può prenotare.',
-      bloccaAulaTitolo: (nome) => `Blocca ${nome}`,
-      bloccaAulaSpiegazione: "Rende l'aula non prenotabile in tutte le fasce orarie per l'intero periodo scelto (es. per lavori, uso riservato, chiusura stagionale). Non è limitato ai mesi previsti per le prenotazioni normali.",
-      dataInizioBlocco: 'Data inizio blocco:',
-      dataFineBlocco: 'Data fine blocco:',
-      motivoBloccoPlaceholder: 'es. Lavori di manutenzione, uso riservato...',
-      confermaBlocco: 'Conferma Blocco',
-      compilaDateBlocco: "Seleziona la data d'inizio e la data di fine del blocco.",
-      dataFineBloccoSuccessiva: "La data di fine deve essere successiva o uguale alla data d'inizio.",
-      motivoBloccoObbligatorio: 'Inserisci il motivo del blocco.',
-      bloccoCreato: (n) => `Aula bloccata per ${n} giorni.`,
-      troppiGiorniBlocco: 'Periodo troppo lungo: massimo 2 anni.',
-      bloccatoDalGestore: 'Bloccato dal Direttore',
-      inserisciNomeCapienza: "Inserisci nome e capienza dell'aula.",
-      eliminareAulaConferma: "Eliminare questa aula? Le eventuali prenotazioni collegate resteranno storicizzate.",
-      nonPuoiEliminareTuoAccount: 'Non puoi eliminare il tuo stesso account.',
-      eliminareUtenteConferma: 'Eliminare questo utente?',
-      eliminareSezioneConferma: "Eliminare questa sezione? Le aule ed eventuali prenotazioni collegate resteranno storicizzate.",
-      emailGiaRegistrataDettaglio: 'Questo indirizzo email existe già in Firebase Authentication.',
-      nessunUtenteAutenticato: 'Nessun utente autenticato al momento.',
-      compilaMotivoFascia: 'Compila il motivo e seleziona almeno una fascia oraria.',
-      classeObbligatoriaMessaggio: 'Il nome della classe è obbligatorio per la Scuola Professionale.',
-      domandaStudenteIPI: 'Sei uno studente IPI?',
-      sonoStudenteIPI: 'Sono uno studente (IPI)',
-      nonSonoStudenteIPI: 'Non sono uno studente (IPI)',
-      studenteIPIObbligatorioMessaggio: 'Indica se sei uno studente IPI prima di procedere.',
-      inserisciNomeEmail: 'Inserisci nome ed email.',
-      passwordDimenticata: 'Password dimenticata?',
-      inserisciEmailPrimaReset: 'Scrivi la tua email nel campo sopra, poi tocca di nuovo questo link.',
-      emailResetInviata: 'Ti abbiamo inviato un\'email per reimpostare la password. Controlla la posta in arrivo (anche lo spam).',
-      emailNonRegistrataReset: 'Non esiste nessun account con questa email.',
-      areaResetGestore: '( RESET )',
-      areaBloccaGestore: 'Blocca',
-      bloccaSceltaModalita: 'Blocca o sblocca utenti registrati in:',
-      bloccaUtentiAzione: 'Blocca utenti del periodo',
-      sbloccaUtentiAzione: 'Sblocca utenti del periodo',
-      confermaBloccoUtentiTitolo: 'Conferma blocco',
-      confermaBloccoUtentiMessaggio: 'Vuoi bloccare tutti gli utenti registrati nel periodo selezionato? Non potranno più accedere né usare l\'app finché non li sblocchi.',
-      confermaSbloccoUtentiTitolo: 'Conferma sblocco',
-      confermaSbloccoUtentiMessaggio: 'Vuoi sbloccare tutti gli utenti registrati nel periodo selezionato?',
-      bloccoUtentiCompletato: (n) => n > 0 ? `${n} utenti bloccati.` : 'Nessun utente da bloccare in questo periodo.',
-      sbloccoUtentiCompletato: (n) => n > 0 ? `${n} utenti sbloccati.` : 'Nessun utente da sbloccare in questo periodo.',
-      accountBloccatoMessaggio: 'Il tuo account è stato bloccato. Contatta un gestore per maggiori informazioni.',
-      utenteBloccatoBadge: 'Bloccato',
-      cercaUtenteBlocco: 'Cerca per nome o email...',
-      nessunUtenteTrovatoBlocco: 'Nessun utente trovato.',
-      bloccaSingolo: 'Blocca',
-      sbloccaSingolo: 'Sblocca',
-      confermaBloccoSingoloTitolo: 'Conferma blocco',
-      confermaBloccoSingoloMessaggio: (nome) => `Vuoi bloccare ${nome}? Non potrà più accedere né usare l'app finché non lo sblocchi.`,
-      confermaSbloccoSingoloTitolo: 'Conferma sblocco',
-      confermaSbloccoSingoloMessaggio: (nome) => `Vuoi sbloccare ${nome}?`,
-      bloccoSingoloCompletato: (nome) => `${nome} bloccato.`,
-      sbloccoSingoloCompletato: (nome) => `${nome} sbloccato.`,
-      elencoUtentiPeriodo: 'Utenti registrati nel periodo selezionato',
-      nessunUtentePeriodo: 'Nessun utente registrato in questo periodo.',
-      colonnaRegistrazione: 'Registrazione',
-      colonnaRuolo: 'Ruolo',
-      colonnaAzione: 'Azione',
-      toccaPerDettagli: 'Tocca una riga per vedere email, data e azione',
-      nonPuoiRimuovereUltimoGestore: 'Non puoi togliere il ruolo di Direttore: è l\'ultimo rimasto. Assegna il ruolo di Direttore a un altro utente prima di cambiare questo.',
-      selezionaModalitaReset: 'Seleziona modalità di reset:',
-      resetSceltaTipo: 'Cosa vuoi resettare?',
-      resetTipoPrenotazioni: 'Prenotazioni',
-      resetTipoManutenzione: 'Segnalazioni Manutenzione',
-      resetTipoUtenti: 'Utenti',
-      impostazioniMenuSottotitolo: 'Tocca una voce per aprirla',
-      settingsGruppoPreferenze: 'Preferenze e notifiche',
-      settingsGruppoUtenti: 'Utenti e permessi',
-      settingsGruppoClassiAule: 'Classi e aule',
-      settingsGruppoSicurezza: 'Sicurezza e dati',
-      eseguiResetManutenzione: 'Esegui Reset Segnalazioni Manutenzione',
-      mensile: 'Mensile',
-      annuale: 'Annuale',
-      selezionaMese: 'Seleziona mese:',
-      selezionaAnno: 'Inserisci o seleziona anno (es. 2026):',
-      eseguiReset: 'Esegui Reset Prenotazioni',
-      confermaResetTitolo: 'Conferma Reset',
-      confermaResetMessaggio: 'Sei sicuro di voler eliminare tutte le prenotazioni per il periodo selezionato? Questa operazione non può essere annullata.',
-      resetCompletato: 'Reset completato con successo.',
-      eliminaBlocco: 'Elimina blocco',
-      eliminareGruppoConferma: (n) => `Eliminare tutte le ${n} prenotazioni di questo blocco ripetuto? L'operazione non può essere annullata.`,
-      navManutenzione: 'Manutenzione',
-      confermaEliminaArchivioManutenzione: (n) => `Eliminare le ${n} segnalazioni archiviate nel periodo selezionato? L'operazione non può essere annullata.`,
-      confermaEliminaArchivioManutenzioneNonRisolte: (n, m) => `Eliminare ${n} segnalazioni nel periodo selezionato, di cui ${m} NON ancora risolte (ancora aperte)? L'operazione non può essere annullata.`,
-      eliminaAncheNonRisolte: 'Elimina anche le segnalazioni non risolte',
-      archivioManutenzioneEliminato: (n) => n > 0 ? `${n} segnalazioni eliminate dall'archivio.` : 'Nessuna segnalazione da eliminare in questo periodo.',
-      nuovaSegnalazione: '+ Nuova Segnalazione',
-      segnalaGuasto: 'Segnala un guasto',
-      selezionaAula: 'Seleziona aula',
-      selezionaAulaManutenzione: "Seleziona prima l'aula.",
-      tipoGuasto: 'Tipo di guasto',
-      elettrico: 'Elettrico',
-      informatico: 'Informatico',
-      strutturale: 'Strutturale',
-      altroTipoGuasto: 'Altro',
-      selezionaTipoGuasto: 'Seleziona il tipo di guasto.',
-      descrizioneGuastoLabel: 'Descrizione del problema:',
-      descrizioneGuastoPlaceholder: 'Descrivi il problema in dettaglio (obbligatorio)',
-      descrizioneObbligatoriaMessaggio: 'La descrizione del guasto è obbligatoria.',
-      inviaSegnalazione: 'Invia Segnalazione',
-      segnalazioneInviata: 'Segnalazione inviata!',
-      segnalatoDa: 'Segnalato da',
-      daRisolvere: 'Da risolvere',
-      risolto: 'Risolto',
-      segnaComeRisolto: 'Segna come Risolto',
-      segnaComeDaRisolvere: 'Segna come Da risolvere',
-      nessunaSegnalazione: 'Nessuna segnalazione in questa categoria.',
-      ruoloManutentore: 'MANUTENTORE / IT',
-      scegliRuolo: 'Scegli il ruolo',
-      inLavorazione: 'Presa in carico',
-      segnaComeInLavorazione: 'Presa in carico',
-      riportaADaRisolvere: 'Riporta a Da risolvere',
-      dettaglioSegnalazione: 'Dettaglio segnalazione',
-      colAula: 'Aula',
-      colSegnalatoDa: 'Segnalato da',
-      colTipoGuasto: 'Tipo guasto',
-      colStato: 'Stato',
-      colData: 'Data',
-      storicoTempistiche: 'Storico tempistiche',
-      segnalatoIl: 'Segnalato il',
-      presoInCaricoIl: 'Preso in carico il',
-      risoltoIl: 'Risolto il',
-      nonAncora: 'Non ancora',
-      diarioLavoro: 'Diario di Lavoro',
-      diarioVuoto: 'Nessun aggiornamento inserito.',
-      diarioPlaceholder: "Scrivi un aggiornamento sull'intervento...",
-      aggiungiAggiornamento: 'Aggiungi',
-      esportaExcel: 'Esporta Excel',
-      esportazioneNonDisponibile: 'Esportazione Excel non disponibile su questo dispositivo.',
-      notifiche: 'Notifiche',
-      centroNotifiche: 'Centro Notifiche',
-      nessunaNotifica: 'Nessuna notifica per ora.',
-      segnaTutteLette: 'Segna tutte come lette',
-      notificaApprovataTitolo: (aula) => `Prenotazione approvata: ${aula}`,
-      notificaRifiutataTitolo: (aula) => `Prenotazione rifiutata: ${aula}`,
-      notificaApprovataCorpo: (aula, data, ore) => `La tua richiesta per "${aula}" del ${data} (${ore}) è stata approvata.`,
-      notificaRifiutataCorpo: (aula, data, ore) => `La tua richiesta per "${aula}" del ${data} (${ore}) è stata rifiutata.`,
-      notifichePrenotazioniAttive: 'Notifiche prenotazioni',
-      notifichePrenotazioniSpiegazione: 'Se disattivate, le notifiche sulle prenotazioni resteranno comunque visibili nel Centro Notifiche in-app, ma non riceverai più il banner/suono sul telefono.',
-      notificheSegnalazioniAttive: 'Notifiche segnalazioni',
-      notificheSegnalazioniSpiegazione: 'Se disattivate, le notifiche sulle segnalazioni di manutenzione resteranno comunque visibili nel Centro Notifiche in-app, ma non riceverai più il banner/suono sul telefono.',
-      notificaNuovaSegnalazioneTitolo: (aula) => `Nuova segnalazione: ${aula}`,
-      notificaNuovaSegnalazioneCorpo: (utente, aula, guasto) => `${utente} ha segnalato un guasto ("${guasto}") in "${aula}".`,
-      notificaSegnalazioneInLavorazioneTitolo: (aula) => `Segnalazione presa in carico: ${aula}`,
-      notificaSegnalazioneInLavorazioneCorpo: (aula) => `La tua segnalazione per "${aula}" è stata presa in carico.`,
-      notificaSegnalazioneRisoltaTitolo: (aula) => `Segnalazione risolta: ${aula}`,
-      notificaSegnalazioneRisoltaCorpo: (aula) => `La tua segnalazione per "${aula}" è stata risolta.`,
-      sbloccoImpronta: 'Sblocco con impronta',
-      sbloccoImprontaSpiegazione: 'Quando riapri l\'app dovrai sbloccarla con l\'impronta digitale (o il riconoscimento del volto) invece di reinserire la password.',
-      sbloccoImprontaNonDisponibile: 'Il tuo dispositivo non ha un\'impronta digitale (o volto) configurata nelle impostazioni del telefono. Configurala prima di attivare questa opzione.',
-      sbloccoImprontaPrompt: 'Sblocca Gestione Aule DBALEX',
-      sbloccoImprontaSchermataTesto: 'App bloccata. Usa l\'impronta digitale per continuare.',
-      sbloccoImprontaSchermataPulsante: 'Sblocca con impronta',
-      preferenze: 'Preferenze',
-      aspetto: 'Aspetto',
-      modalitaScuraAttiva: 'Modalità scura',
-      modalitaChiaraAttiva: 'Modalità chiara',
-      lingua: 'Lingua',
-      sezioneNotifiche: 'Notifiche',
-      gruppoNotifichePrenotazione: 'Prenotazione',
-      gruppoNotificheManutenzione: 'Manutenzione',
-      gruppoNotificheAulaStudio: 'Aula Studio',
-      sezioneGestioneUtenti: 'Gestione Utenti',
-      notificaNuovaRichiestaTitolo: (aula) => `Nuova richiesta prenotazione: ${aula}`,
-      notificaNuovaRichiestaCorpo: (utente, aula, data) => `${utente} ha richiesto "${aula}" per il ${data}.`,
-      areaEsportaGestore: 'Esporta',
-      esportaExcelDettagliato: 'Esporta Excel Dettagliato',
-      esportazioneInCorso: 'Generazione del file in corso...',
-      esportazioneCompletata: (n) => `Esportazione completata: ${n} record inclusi.`,
-      nessunDatoDaEsportare: 'Nessun dato da esportare per il periodo selezionato.',
-      erroreEsportazione: "Si è verificato un errore durante l'esportazione.",
-      colFasceOrarie: 'Fasce Orarie',
-      colRichiestoDa: 'Richiesto da',
-      colSpeciale: 'Speciale',
-      colRipetizione: 'Ripetizione settimanale',
-      colDescrizioneGuasto: 'Descrizione',
-      colDataSegnalazione: 'Data/ora segnalazione',
-      colDataPresaInCarico: 'Data/ora presa in carico',
-      colDataRisoluzione: 'Data/ora risoluzione',
-      registroAttivita: 'Registro Attività',
-      esportaRegistro: 'Esporta Registro Attività',
-      colTipoAzione: 'Tipo azione',
-      colDettaglio: 'Dettaglio',
-      nessunaAttivita: 'Nessuna attività registrata per i filtri selezionati.',
-      // NUOVE TRADUZIONI PER PROFILI
-      profili: 'Profili',
-      notaClicRigaProfilo: 'Tocca la riga di un utente per visualizzare o modificare il suo profilo.',
-      modificaProfilo: 'Modifica Profilo',
-      profiloPersonale: 'Il mio profilo',
-      cambiaRuoloDaGestioneUtenti: 'Il ruolo si modifica dalla sezione Gestione Utenti.',
-      studente: 'Studente',
-      insegnante: 'Insegnante',
-      annoScolastico: 'Anno scolastico',
-      dataNascita: 'Data di nascita',
-      eta: 'Età',
-      dataRegistrazione: 'Data registrazione',
-      completaProfilo: 'Completa il tuo profilo',
-      scegliTipo: 'Scegli il tipo di utente',
-      dataScadenza: 'Data di scadenza',
-      profiloScaduto: 'Il tuo profilo è scaduto il',
-      profiloTemporaneo: 'Profilo temporaneo',
-      finoA: 'Fino al',
-      nessunProfilo: 'Nessun profilo disponibile',
-      filtraNomeEmail: 'Filtra per nome o email',
-      filtraRuolo: 'Filtra per ruolo',
-      filtraClasse: 'Filtra per classe',
-      filtraAnno: 'Filtra per anno scolastico',
-      reimpostaFiltri: 'Reimposta filtri',
-      profiloCompletato: 'Profilo completato con successo!',
-      profiloAggiornato: 'Profilo aggiornato con successo.',
-      // NUOVE TRADUZIONI PER IMPOSTAZIONI AVANZATE
-      impostazioniAvanzate: 'Impostazioni Avanzate',
-      impostazioniAvanzateDescrizione: 'Personalizza i permessi di ogni utente, sovrascrivendo quelli del suo ruolo base.',
-      nessunAltroUtente: 'Nessun altro utente presente.',
-      modificaBreve: '✎ Modifica',
-      impostaBreve: '✎ Imposta',
-      sezStruttura: 'Struttura',
-      sezPrenotazioni: 'Prenotazioni',
-      sezManutenzione: 'Manutenzione',
-      sezUtentiDomini: 'Utenti e Domini',
-      sezBlocchi: 'Blocchi',
-      sezReset: 'Reset',
-      sezEsportazione: 'Esportazione',
-      sezRuoliPersonalizzati: 'Ruoli Personalizzati',
-      sezAulaStudio: 'Aula Studio',
-      sezManuali: 'Manuali',
-
-      // ---- WIZARD CONFIGURAZIONE INIZIALE ----
-      wizardConfigVoceMenu: 'Configurazione guidata',
-      wizardConfigSottotitolo: 'Configura in sequenza Classi, Aule, Fasce orarie Aula Studio e Ferie. Puoi riaprirlo in qualsiasi momento per completare o correggere.',
-      wizardConfigPasso: (n, totale) => `Passo ${n} di ${totale}`,
-      wizardConfigPassoClassiTitolo: 'Classi',
-      wizardConfigPassoAuleTitolo: 'Aule',
-      wizardConfigPassoFasceAuleTitolo: 'Fasce orarie Aule',
-      wizardConfigFasceAuleSpiegazione: 'Un\'unica configurazione di fasce orarie, condivisa da tutte le aule di tutte le sezioni (Scuola Base, Scuola Media, Scuola Professionale, Comuni) — separata dalle fasce di Aula Studio.',
-      wizardConfigAnticipoMinimoLabel: 'Giorni minimi di anticipo',
-      wizardConfigAnticipoMinimoSpiegazione: 'Numero minimo di giorni di anticipo richiesti per prenotare un\'aula generale, unico per tutte le sezioni (Scuola Base, Scuola Media, Scuola Professionale, Comuni). Chi prova a prenotare più vicino alla data può comunque inviare una richiesta speciale, da approvare esplicitamente.',
-      wizardConfigPassoFasceTitolo: 'Fasce orarie Aula Studio',
-      wizardConfigPassoFerieTitolo: 'Ferie',
-      wizardConfigIndietro: '‹ Indietro',
-      wizardConfigAvanti: 'Avanti ›',
-      wizardConfigFine: 'Fine',
-      wizardConfigNomeItObbligatorio: "Il nome in italiano è obbligatorio.",
-      wizardConfigNomeArObbligatorio: 'Il nome in arabo è obbligatorio.',
-      wizardConfigCapienzaObbligatoria: 'Inserisci la capienza.',
-      wizardConfigPostiObbligatori: 'Inserisci il numero di posti.',
-      wizardConfigNomeArPlaceholder: 'Nome in arabo',
-      wizardConfigTabAulaStudioMedie: 'Aula Studio · Medie',
-      wizardConfigTabAulaStudioIpi: 'Aula Studio · IPI',
-      wizardConfigCreaAulaStudioPrima: 'Crea prima almeno un\'aula Aula Studio nel passo "Aule".',
-      wizardConfigFerieSpiegazione: 'Queste date verranno applicate a tutte le aule Aula Studio esistenti (Medie e IPI).',
-
-      // ---- AULA STUDIO ----
-      navAulaStudio: 'Aula Studio',
-      successo: 'Successo',
-      cognome: 'Cognome',
-      oggi: 'Oggi',
-      salva: 'Salva',
-      resetLabel: 'Reset',
-      tipoLabel: 'Tipo',
-      dettaglioLabel: 'Dettaglio',
-      permessoLabel: 'Permesso',
-      attivoLabel: 'Attivo',
-      chiudiLabel: 'Chiudi',
-      aulaStudioTitoloSezione: 'Aula Studio',
-      aulaStudioSchedaPrenota: 'Prenota',
-      aulaStudioSchedaMiePrenotazioni: 'Le mie prenotazioni',
-      aulaStudioPrenotazioniSospeseTitolo: 'Prenotazioni sospese',
-      aulaStudioPrenotazioniSospeseTesto: 'Le nuove prenotazioni per questa Aula Studio sono sospese al momento. Riprova più tardi.',
-      aulaStudioImpostazioniPrenotazioniSezione: 'Prenotazioni',
-      aulaStudioImpostazioniPrenotazioniMedie: 'Prenotazioni Medie',
-      aulaStudioImpostazioniPrenotazioniIpi: 'Prenotazioni IPI',
-      aulaStudioPrenotazioniAttivo: 'Attivo',
-      aulaStudioPrenotazioniSospeso: 'Sospeso',
-      aulaStudioScegliAula: "Scegli l'aula",
-      aulaStudioScegliGiorno: 'Scegli il giorno',
-      aulaStudioNessunGiornoDisponibile: 'Nessun giorno disponibile per la prenotazione al momento.',
-      aulaStudioClasse: 'Classe',
-      aulaStudioNumeroInClasse: 'Numero in classe',
-      aulaStudioFasceOrarie: 'Fasce orarie',
-      aulaStudioListaAttesa: (n) => `Lista d'attesa (${n})`,
-      aulaStudioPostiLiberi: (n) => `${n} post${n === 1 ? 'o libero' : 'i liberi'}`,
-      aulaStudioFasciaGiaIniziata: 'Fascia già iniziata',
-      aulaStudioPrenota: 'Prenota',
-      aulaStudioNessunaPrenotazione: 'Nessuna prenotazione.',
-      aulaStudioStatoConfermata: 'Confermata',
-      aulaStudioStatoInAttesa: "In lista d'attesa",
-      aulaStudioCompilaDatiStudente: 'Compila nome, cognome, classe e numero.',
-      aulaStudioSelezionaAlmenoUnaFascia: 'Seleziona almeno una fascia oraria.',
-      aulaStudioBloccoAttivoMessaggio: (data) => `Prenotazione non consentita: blocco attivo fino al ${data}.`,
-      aulaStudioConflittoAltraAula: (fascia) => `Hai già una prenotazione per la fascia ${fascia} in un'altra aula.`,
-      aulaStudioPrenotazioneConfermata: 'Prenotazione confermata.',
-      aulaStudioPrenotazioneInAttesa: "Sei stato/a inserito/a in lista d'attesa: riceverai un avviso se si libera un posto.",
-      aulaStudioPrenotazioneParzialeAttesa: 'Alcune fasce sono state confermate, altre inserite in lista di attesa.',
-      aulaStudioErroreGenerico: 'Si è verificato un errore. Riprova.',
-      aulaStudioPalliniMessaggio: (n) => `Attenzione: ${n} pallin${n === 1 ? 'o rosso' : 'i rossi'} in questo semestre.`,
-      aulaStudioNotificaPromossoTitolo: 'Prenotazione confermata',
-      aulaStudioNotificaPromossoCorpo: (aula, data, fascia) => `La tua prenotazione per ${aula} il ${data} (${fascia}) è stata confermata: si è liberato un posto.`,
-      aulaStudioTitoloAppello: 'Aula Studio — Appello',
-      aulaStudioEsportaGiorno: 'Esporta il giorno (Excel)',
-      aulaStudioStudenti: 'studenti',
-      aulaStudioAggiungiManualmente: '+ Aggiungi studente',
-      aulaStudioAggiuntaManuale: 'Aggiunto manualmente',
-      aulaStudioColNome: 'Nome e Cognome',
-      aulaStudioColStato: 'Stato',
-      aulaStudioColPresenza: 'Presenza',
-      aulaStudioColPallini: 'Pallini nel semestre',
-      aulaStudioMotivoObbligatorio: 'Il motivo è obbligatorio.',
-      aulaStudioMotivoBloccoAutomatico: (n) => `Blocco deciso dal responsabile dopo il ${n}° pallino rosso nel semestre.`,
-      aulaStudioNuovoPallino: 'Nuovo pallino rosso',
-      aulaStudioMotivoPlaceholder: 'Motivo (es. non rispetta il silenzio)',
-      aulaStudioAggiungiPallino: 'Aggiungi pallino',
-      aulaStudioTerzoPallinoTitolo: '3° pallino rosso nel semestre',
-      aulaStudioGiorniLavorativi: 'Giorni lavorativi di blocco:',
-      aulaStudioAzioneBlocca: 'Blocca per N giorni lavorativi',
-      aulaStudioAzioneRifiuta: 'Rifiuta la prenotazione',
-      aulaStudioAzioneAltraPossibilita: "Dai un'altra possibilità",
-      aulaStudioPresenzaPresente: 'Presente',
-      aulaStudioPresenzaAssente: 'Assente',
-      aulaStudioPresenzaInRitardo: 'In Ritardo',
-      aulaStudioPresenzaUscitoAnticipo: 'Uscito Anticipo',
-      aulaStudioSceglieStato: 'Scegli stato',
-      aulaStudioNFasceSelezionate: (n) => `${n} fasce selezionate`,
-      fatto: 'Fatto',
-      aulaStudioPallino1: '1° pallino',
-      aulaStudioPallino2: '2° pallino',
-      aulaStudioPallino3: '3° pallino (blocco)',
-      aulaStudioImpostazioniTitolo: 'Impostazioni Aula Studio',
-      aulaStudioPostiTotali: 'Posti totali per fascia',
-      aulaStudioAnticipoMassimo: 'Anticipo massimo di prenotazione (giorni)',
-      aulaStudioAggiungiFascia: '+ Aggiungi fascia oraria',
-      aulaStudioFerieExtra: 'Ferie extra',
-      aulaStudioAggiungiFerie: '+ Aggiungi periodo di ferie',
-      aulaStudioSemestri: 'Semestri (per il reset dei pallini rossi)',
-      aulaStudioSemestriSpiegazione: 'Formato MM-DD. I pallini rossi si azzerano automaticamente a ogni nuovo semestre.',
-      aulaStudioSemestre1: '1° semestre (inizio)',
-      aulaStudioSemestre2: '2° semestre (inizio)',
-      aulaStudioAlmenoUnaFascia: 'Configura almeno una fascia oraria.',
-      aulaStudioFormatoOrarioNonValido: 'Formato orario non valido, usa HH:MM.',
-      aulaStudioFormatoDataNonValido: 'Formato data non valido, usa YYYY-MM-DD.',
-      aulaStudioConfigSalvata: 'Configurazione salvata.',
-      aulaStudioTipoMedie: 'Medie',
-      aulaStudioTipoIpi: 'IPI',
-      aulaStudioRegistrazioneTitolo: 'Registrazione Aula Studio',
-      aulaStudioRegistrazioneSottotitolo: 'Va fatta una sola volta: i tuoi dati verranno usati per tutte le prenotazioni future.',
-      aulaStudioSceglieTipoScuola: 'Scegli il tipo di scuola',
-      aulaStudioSceglieClasse: 'Scegli la classe',
-      aulaStudioScegliereClasse: 'Devi scegliere una classe.',
-      aulaStudioNessunaClasseDisponibile: 'Nessuna classe disponibile per questo tipo di scuola. Contatta la segreteria.',
-      aulaStudioConfermaRegistrazione: 'Conferma registrazione',
-      aulaStudioGiornoAttivo: 'Giorno prenotabile',
-      aulaStudioColNumero: 'Numero',
-      aulaStudioColGiorno: 'Giorno',
-      aulaStudioColAzioni: 'Azioni',
-      aulaStudioSoloStudenti: 'Aula Studio è disponibile solo per gli studenti.',
-      classiDaClassificare: 'Da classificare',
-      classificaComeMedie: 'Segna tutte come Medie',
-      classificaComeIpi: 'Segna tutte come IPI',
-      confermaClassificaClassiBulk: (n, tipo) => `Classificare tutte le ${n} classi "Da classificare" come ${tipo}? Questa azione non può essere annullata singolarmente.`,
-      avanti: 'Avanti'
-    },
-    ar: {
-      appName: 'إدارة قاعات DBALEX',
-      nomeCognome: 'الاسم الكامل',
-      email: 'البريد الإلكتروني',
-      password: 'كلمة المرور',
-      registrati: 'تسجيل حساب جديد',
-      accedi: 'تسجيل الدخول',
-      haiAccountAccedi: 'لديك حساب؟ تسجيل الدخول',
-      nonHaiAccesso: 'ليس لديك صلاحية الوصول إلى هذا التطبيق',
-      esci: 'خروج',
-      ruolo: 'الدور',
-      verifEmailTitle: 'تحقق من بريدك الإلكتروني',
-      verifEmailText: (emailUser) => `لقد أرسلنا رسالة تأكيد إلى\n${emailUser}.\nافتح الرابط المستلم لتفعيل الحساب، ثم عد إلى هنا.`,
-      hoVerificato: 'لقد تحقق، متابعة',
-      nonRicevutoEmail: 'لم تستلم البريد؟ إرسال مرة أخرى',
-      navHome: 'الرئيسية',
-      navCalendario: 'التقويم',
-      navGestione: 'إدارة الحجوزات',
-      navUtenti: 'المستخدمين',
-      navImpostazioni: 'الإعدادات',
-      aggiungiSezione: '+ إضافة قسم',
-      nomeNuovaSezione: 'اسم القسم الجديد',
-      nomeNuovaSezioneAr: 'اسم القسم بالعربية (اختياري)',
-      nomeSezioneAr: 'اسم القسم بالعربية (اختياري)',
-      modificaSezioneTitolo: 'تعديل القسم',
-      nomeSezioneLabel: 'اسم القسم:',
-      elimina: '✕',
-      modifica: 'تعديل',
-      fine: 'تم',
-      prenota: 'حجز',
-      aggiungiAula: '+ إضافة قاعة',
-      capienza: 'السعة',
-      calendarioPubblico: 'التقويم العام',
-      prenotazioniPassate: (count) => `الحجوزات السابقة (${count})`,
-      tua: (stato) => `خاصتك (${stato})`,
-      occupata: 'محجوزة',
-      nessunaPrenotazione: 'لا توجد حجوزات في هذه الفئة.',
-      inAttesa: 'قيد الانتظار',
-      approvata: 'تم الموافقة',
-      rifiutata: 'مرفوضة',
-      tutte: 'الكل',
-      approva: 'موافقة',
-      rifiuta: 'رفض',
-      utente: 'المستخدم',
-      data: 'التاريخ',
-      ore: 'الساعات',
-      motivo: 'السبب',
-      classe: 'الصف',
-      partecipanti: 'المشاركون',
-      stato: 'الحالة',
-      filtraPerUtente: 'تصفية حسب المستخدم',
-      filtraPerAula: 'تصفية حسب القاعة',
-      filtraPerData: 'تصفية حسب التاريخ (YYYY-MM-DD)',
-      aula: 'القاعة',
-      orario: 'الوقت',
-      azioni: 'الإجراءات',
-      utentiEDomini: 'المستخدمون والنطاقات',
-      listaAggiuntaUtenti: 'قائمة وإضافة المستخدمين',
-      permessiDomini: 'صلاحيات النطاقات',
-      nome: 'الاسم',
-      cercaUtente: 'بحث عن مستخدم (بالاسم أو البريد)',
-      aggiungiUtente: '+ إضافة مستخدم',
-      notaUtenteManuale: "ملاحظة: الإضافة اليدوية تدخل المستخدم في قاعدة البيانات لإدارة الأدوار. يجب على المستخدم التسجيل وإنشاء كلمة مرور.",
-      inserisciNomeEmailPassword: 'أدخل الاسم والبريد الإلكتروني وكلمة المرور',
-      passwordTroppoCorta: 'يجب أن تتكون كلمة المرور من 6 أحرف على الأقل',
-      accountCreatoConSuccesso: 'تم إنشاء الحساب بنجاح',
-      erroreCreazioneAccount: 'خطأ في إنشاء الحساب',
-      notaUtenteManualeBypass: 'يمكن للمدير إنشاء حسابات بأي بريد إلكتروني، حتى خارج النطاقات المسموح بها. سيصل للمستخدم رابط لتعيين كلمة المرور، دون الحاجة لتحقق إضافي من البريد.',
-      eliminaUtenteAzione: 'حذف',
-      confermaEliminaUtenteMessaggio: (nome) => `هل تريد حذف ${nome} نهائياً؟ سيتم حذفه من التطبيق ومن حساب الدخول على Firebase: هذا الإجراء لا يمكن التراجع عنه.`,
-      utenteRimossoDallaLista: 'تم حذف المستخدم نهائياً، من التطبيق ومن حساب الدخول على Firebase.',
-      notaEliminaUtenteLista: 'حذف مستخدم من هنا يحذفه نهائياً: من القائمة (Firestore) ومن حساب الدخول على Firebase Authentication.',
-      toccaRigaUtente: 'اضغط على مستخدم لتغيير دوره أو حذفه',
-      colonnaStatoEmail: 'الحالة',
-      manualiPulsanteLogin: 'الأدلة',
-      manualiSceltaTitolo: 'الأدلة والدلائل الإرشادية',
-      manualiGuidaInterattiva: 'الدليل التفاعلي (الطلاب، المعلمون، المستخدمون)',
-      manualiScaricaAmminIt: 'الدليل الإداري (إيطالي)',
-      manualiScaricaAmminAr: 'الدليل الإداري (عربي)',
-      menuManuali: 'الأدلة',
-      manualiImpostazioniSottotitolo: 'ارفع هنا الملفات التي تظهر في زر "الأدلة" بشاشة الدخول. إذا لم يرفع أحد شيئًا، يظهر الزر النسخة الافتراضية تلقائيًا.',
-      manualiTitoloIt: 'الدليل الإداري — إيطالي',
-      manualiTitoloAr: 'الدليل الإداري — عربي',
-      manualiCaricaNuovo: 'رفع ملف جديد (.pdf)',
-      manualiSostituisci: 'استبدال الملف',
-      manualiUltimoAggiornamento: (data) => `آخر تحديث: ${data}`,
-      manualiNessunFileCaricato: 'لم يُرفع أي ملف: تُستخدم النسخة الافتراضية.',
-      manualiCaricamentoInCorso: 'جارٍ الرفع…',
-      manualiCaricatoConSuccesso: 'تم رفع الملف بنجاح.',
-      manualiErroreCaricamento: 'حدث خطأ أثناء الرفع. حاول مرة أخرى.',
-      manualiFormatoNonValido: 'اختر ملف PDF (.pdf).',
-      manualiFileTroppoGrande: 'الملف كبير جدًا (الحد الأقصى 700 كيلوبايت).',
-      manualiVerificaCaricamento: 'التحقق من الملف المرفوع…',
-      emailVerificata: '✓ نشط',
-      emailNonVerificataBadge: '✕ لم يتم التحقق من البريد',
-      invitoInAttesa: '⏳ دعوة قيد الانتظار',
-      generaPassword: 'توليد',
-      inviaInvito: 'إرسال الدعوة',
-      rinviaInvito: 'إعادة إرسال الدعوة',
-      invitoRinviato: 'تم إرسال بريد الدعوة مرة أخرى',
-      cambiaRuolo: 'تغيير الدور',
-      aggiungiDominio: '+ إضافة نطاق',
-      nessunDominio: 'لا توجد نطاقات محددة: التسجيل متاح لأي بريد إلكتروني.',
-      classi: 'الفصول',
-      gestioneClassi: 'إدارة الفصول',
-      aggiungiClasse: '+ إضافة فصل',
-      salvaClasse: 'حفظ',
-      annullaModifica: 'إلغاء',
-      nessunaClasse: 'لا توجد فصول محددة.',
-      confermaEliminazioneClasse: 'هل تريد حذف هذا الفصل؟ لن يعد قابلاً للاختيار للملفات الجديدة.',
-      generaAnnoScolastico: 'إنشاء السنة الدراسية',
-      rimuovi: '✕',
-      dataMaxMesi: (mesi) => `التاريخ (الحد الأقصى ${mesi} أشهر من اليوم):`,
-      fasceOrarie: 'الفترات الزمنية (تحديد متعدد):',
-      motivoUso: 'سبب الاستخدام:',
-      motivoObbligatorio: 'السبب (إلزامي)',
-      insegnanteRiferimento: 'المعلم المرجعي (اختياري):',
-      insegnanteRiferimentoPlaceholder: 'اسم المعلم (اختياري)',
-      nomeClasse: 'اسم الصف:',
-      classeObbligatoriaCFP: 'الصف (إلزامي لمدرسة المهن)',
-      nomiPartecipanti: 'أسماء المشاركين:',
-      aggiungiPartecipante: '+ إضافة مشارك',
-      confermaPrenotazione: 'تأكيد الحجز',
-      modificaAula: 'تعديل القاعة',
-      nuovaAula: 'قاعة جديدة',
-      salvaModifiche: 'حفظ التعديلات',
-      creaAula: 'إنشاء قاعة',
-      nomeAula: 'اسم القاعة',
-      nomeAulaAr: 'اسم القاعة بالعربية (اختياري)',
-      nomeAulaArPlaceholder: 'اسم القاعة بالعربية (اختياري)',
-      accessoRiservato: 'الوصول مقتصر على المديرين',
-      annulla: 'إلغاء',
-      cancella: 'حذف',
-      conferma: 'تأكيد',
-      attenzione: 'تنبيه',
-      compilaTuttiICampi: 'الرجاء ملء جميع الحقول.',
-      erroreDiAccesso: 'خطأ في تسجيل الدخول',
-      credenzialiNonValide: 'بيانات الاعتماد غير صالحة. تأكد من وجود المستخدم وأن كلمة المرور صحيحة.',
-      emailGiaRegistrata: 'البريد الإلكتروني مسجل مسبقاً',
-      errore: 'خطأ',
-      emailInviataDiNuovo: 'تم إرسال بريد التحقق مرة أخرى. تحقق من البريد العشوائي.',
-      emailNonVerificataAncora: 'لم يتم التحقق من البريد الإلكتروني بعد. افتح الرابط المستلم وحاول مرة أخرى.',
-      cancellata: 'تم الحذف.',
-      sicuroDiCancellare: 'هل أنت متأكد من الحذف؟',
-      haiGiaUnaRichiesta: 'لديك بالفعل طلب/حجز لهذا التاريخ والفترة الزمنية في قاعة أخرى.',
-      richiestaInviata: 'تم إرسال الطلب!',
-      prenotazioneConfermataAuto: 'تم تأكيد الحجز!',
-      classiVoce: 'الفصول',
-      classiConteggio: (n) => (n === 1 ? 'فصل واحد' : `${numArabo(n, 'ar')} فصول`),
-      annoClasse: 'السنة:',
-      annoAuto: 'تلقائي',
-      classiGestiteDaImpostazioni: 'الفصول هي قاعات البند الثابت "الفصول": يتم تعديل الاسم والسعة والسنة من الإعدادات ← الفصول؛ ومن هنا يمكنك حظرها فقط.',
-      ripetiSettimanalmente: 'تكرار أسبوعي',
-      finoAl: 'حتى تاريخ:',
-      ripetizioneRiepilogo: (n, giorno) => `سيتم إنشاء ${n} طلبات، كل يوم ${giorno}.`,
-      dataFineRipetizioneObbligatoria: 'اختر تاريخ انتهاء التكرار.',
-      avvisoAutorizzazioneSpeciale: 'لقد تجاوزت الحد الطبيعي للحجوزات الفردية: يحتاج هذا الطلب إلى إذن خاص من المدير. سيتبع الطلب مع ذلك نفس مسار الموافقة المعتاد.',
-      prenotazioniSpeciali: 'حجوزات خاصة',
-      etichettaSpeciale: 'خاص',
-      speciali: 'خاصة',
-      avvisoAnticipoInsufficienteTitolo: 'قريب جدًا من التاريخ',
-      avvisoAnticipoInsufficiente: (giorni) => `لا يمكنك الحجز بأقل من ${giorni} يوم/أيام مسبقًا. هل تريد إرسال طلب خاص رغم ذلك؟ سيحتاج إلى موافقة صريحة من أحد المسؤولين قبل أن يصبح حجزًا صالحًا.`,
-      inviaRichiestaSpeciale: 'إرسال طلب خاص',
-      motivoSpecialeAnticipoInsufficiente: 'السبب: مهلة الحجز غير كافية',
-      motivoSpecialeRipetizioneOltreLimite: 'السبب: التكرار يتجاوز الحد الطبيعي',
-      legendaNessunaAttesa: 'لا توجد طلبات معلقة',
-      legendaInAttesa: 'طلبات معلقة',
-      torna: 'رجوع',
-      dataFineDeveEssereSuccessiva: 'يجب أن يكون تاريخ الانتهاء بعد تاريخ البدء.',
-      richiesteRipetuteInviate: (n) => `تم إرسال ${n} طلبات!`,
-      alcuneDateSaltate: (n) => ` (تم تخطي ${n} تواريخ لأن القاعة كانت محجوزة من مستخدم آخر)`,
-      bloccaAula: 'حظر',
-      passaATevtDopo16: 'بعد الساعة ١٦:٠٠ تنتقل إلى TEVT',
-      passaATevtSpiegazione: 'حتى الساعة ١٦:٠٠ توافق عليها إدارة IPI (المدير والنائب والسكرتارية)؛ ومن الساعة ١٦:٠٠ فصاعدًا مسؤول TEVT وسكرتارية TEVT (مثل فصول السنة الثانية).',
-      sospendiPrenotazioni: 'تعليق',
-      riattivaPrenotazioni: 'إعادة التفعيل',
-      sospesaBadge: '⏸ معلّقة',
-      prenotazioniSospeseMessaggio: 'الحجوزات معلّقة: لا يمكن الحجز في الوقت الحالي.',
-      bloccaAulaTitolo: (nome) => `حظر ${nome}`,
-      bloccaAulaSpiegazione: 'يجعل القاعة غير قابلة للحجز في جميع الفترات الزمنية طوال المدة المحددة (مثلاً بسبب أعمال صيانة أو استخدام محجوز). غير مقيد بالأشهر المسموح بها للحجوزات العادية.',
-      dataInizioBlocco: 'تاريخ بدء الحظر:',
-      dataFineBlocco: 'تاريخ انتهاء الحظر:',
-      motivoBloccoPlaceholder: 'مثال: أعمال صيانة، استخدام محجوز...',
-      confermaBlocco: 'تأكيد الحظر',
-      compilaDateBlocco: 'اختر تاريخ بدء وتاريخ انتهاء الحظر.',
-      dataFineBloccoSuccessiva: 'يجب أن يكون تاريخ الانتهاء بعد أو يساوي تاريخ البدء.',
-      motivoBloccoObbligatorio: 'أدخل سبب الحظر.',
-      bloccoCreato: (n) => `تم حظر القاعة لمدة ${n} يوماً.`,
-      troppiGiorniBlocco: 'المدة طويلة جداً: الحد الأقصى سنتان.',
-      bloccatoDalGestore: 'محظور من قبل المدير',
-      inserisciNomeCapienza: 'أدخل اسم وسعة القاعة.',
-      eliminareAulaConferma: 'حذف هذه القاعة؟ ستظل أي حجوزات مرتبطة محفوظة في السجل.',
-      nonPuoiEliminareTuoAccount: 'لا يمكنك حذف حسابك الخاص.',
-      eliminareUtenteConferma: 'هل تريد حذف هذا المستخدم؟',
-      eliminareSezioneConferma: 'حذف هذا القسم؟ ستظل القاعات والحجوزات المرتبطة محفوظة في السجل.',
-      emailGiaRegistrataDettaglio: 'هذا البريد الإلكتروني مسجل بالفعل في Firebase Authentication.',
-      nessunUtenteAutenticato: 'لا يوجد مستخدم مسجل الدخول حالياً.',
-      compilaMotivoFascia: 'يرجى كتابة السبب واختيار فترة زمنية واحدة على الأقل.',
-      classeObbligatoriaMessaggio: 'اسم الصف إلزامي لقاعات مدرسة المهن.',
-      domandaStudenteIPI: 'هل أنت طالب في IPI؟',
-      sonoStudenteIPI: 'أنا طالب (IPI)',
-      nonSonoStudenteIPI: 'لست طالبًا (IPI)',
-      studenteIPIObbligatorioMessaggio: 'يرجى تحديد ما إذا كنت طالبًا في IPI قبل المتابعة.',
-      inserisciNomeEmail: 'أدخل الاسم والبريد الإلكتروني.',
-      passwordDimenticata: 'نسيت كلمة المرور؟',
-      inserisciEmailPrimaReset: 'اكتب بريدك الإلكتروني في الحقل أعلاه، ثم اضغط على هذا الرابط مرة أخرى.',
-      emailResetInviata: 'تم إرسال بريد إلكتروني لإعادة تعيين كلمة المرور. تحقق من صندوق الوارد (وأيضاً البريد العشوائي).',
-      emailNonRegistrataReset: 'لا يوجد حساب مسجل بهذا البريد الإلكتروني.',
-      areaResetGestore: '( إعادة ضبط )',
-      areaBloccaGestore: 'حظر',
-      bloccaSceltaModalita: 'حظر أو إلغاء حظر المستخدمين المسجلين في:',
-      bloccaUtentiAzione: 'حظر مستخدمي هذه الفترة',
-      sbloccaUtentiAzione: 'إلغاء حظر مستخدمي هذه الفترة',
-      confermaBloccoUtentiTitolo: 'تأكيد الحظر',
-      confermaBloccoUtentiMessaggio: 'هل تريد حظر جميع المستخدمين المسجلين في الفترة المحددة؟ لن يتمكنوا من الدخول أو استخدام التطبيق حتى تلغي حظرهم.',
-      confermaSbloccoUtentiTitolo: 'تأكيد إلغاء الحظر',
-      confermaSbloccoUtentiMessaggio: 'هل تريد إلغاء حظر جميع المستخدمين المسجلين في الفترة المحددة؟',
-      bloccoUtentiCompletato: (n) => n > 0 ? `تم حظر ${n} مستخدم.` : 'لا يوجد مستخدمون لحظرهم في هذه الفترة.',
-      sbloccoUtentiCompletato: (n) => n > 0 ? `تم إلغاء حظر ${n} مستخدم.` : 'لا يوجد مستخدمون لإلغاء حظرهم في هذه الفترة.',
-      accountBloccatoMessaggio: 'تم حظر حسابك. تواصل مع أحد المديرين لمزيد من المعلومات.',
-      utenteBloccatoBadge: 'محظور',
-      cercaUtenteBlocco: 'ابحث بالاسم أو البريد الإلكتروني...',
-      nessunUtenteTrovatoBlocco: 'لم يتم العثور على أي مستخدم.',
-      bloccaSingolo: 'حظر',
-      sbloccaSingolo: 'إلغاء الحظر',
-      confermaBloccoSingoloTitolo: 'تأكيد الحظر',
-      confermaBloccoSingoloMessaggio: (nome) => `هل تريد حظر ${nome}؟ لن يتمكن من الدخول أو استخدام التطبيق حتى تلغي حظره.`,
-      confermaSbloccoSingoloTitolo: 'تأكيد إلغاء الحظر',
-      confermaSbloccoSingoloMessaggio: (nome) => `هل تريد إلغاء حظر ${nome}؟`,
-      bloccoSingoloCompletato: (nome) => `تم حظر ${nome}.`,
-      sbloccoSingoloCompletato: (nome) => `تم إلغاء حظر ${nome}.`,
-      elencoUtentiPeriodo: 'المستخدمون المسجلون في الفترة المحددة',
-      nessunUtentePeriodo: 'لا يوجد مستخدمون مسجلون في هذه الفترة.',
-      colonnaRegistrazione: 'تاريخ التسجيل',
-      colonnaRuolo: 'الدور',
-      colonnaAzione: 'إجراء',
-      toccaPerDettagli: 'المس أي صف لعرض البريد الإلكتروني والتاريخ والإجراء',
-      nonPuoiRimuovereUltimoGestore: 'لا يمكنك إزالة صلاحية المدير: إنه المدير الوحيد المتبقي. عيّن مديرًا آخر أولاً قبل تغيير هذا الحساب.',
-      selezionaModalitaReset: 'اختر وضع إعادة الضبط:',
-      resetSceltaTipo: 'ماذا تريد إعادة ضبطه؟',
-      resetTipoPrenotazioni: 'الحجوزات',
-      resetTipoManutenzione: 'بلاغات الصيانة',
-      resetTipoUtenti: 'المستخدمون',
-      impostazioniMenuSottotitolo: 'اضغط على عنصر لفتحه',
-      settingsGruppoPreferenze: 'التفضيلات والإشعارات',
-      settingsGruppoUtenti: 'المستخدمون والصلاحيات',
-      settingsGruppoClassiAule: 'الفصول والقاعات',
-      settingsGruppoSicurezza: 'الأمان والبيانات',
-      eseguiResetManutenzione: 'تنفيذ إعادة ضبط بلاغات الصيانة',
-      mensile: 'شهري',
-      annuale: 'سنوي',
-      selezionaMese: 'اختر الشهر:',
-      selezionaAnno: 'أدخل أو اختر السنة (مثال 2026):',
-      eseguiReset: 'تنفيذ إعادة ضبط الحجوزات',
-      confermaResetTitolo: 'تأكيد إعادة الضبط',
-      confermaResetMessaggio: 'هل أنت متأكد من رغبتك في حذف جميع الحجوزات للفترة المحددة؟ لا يمكن التراجع عن هذا الإجراء.',
-      resetCompletato: 'تمت إعادة الضبط بنجاح.',
-      eliminaBlocco: 'حذف المجموعة',
-      eliminareGruppoConferma: (n) => `حذف جميع الحجوزات الـ ${n} الخاصة بهذه المجموعة المتكررة؟ لا يمكن التراجع عن هذا الإجراء.`,
-      navManutenzione: 'الصيانة',
-      confermaEliminaArchivioManutenzione: (n) => `هل تريد حذف ${n} بلاغات مؤرشفة في الفترة المحددة؟ لا يمكن التراجع عن هذا الإجراء.`,
-      confermaEliminaArchivioManutenzioneNonRisolte: (n, m) => `هل تريد حذف ${n} بلاغات في الفترة المحددة، منها ${m} لم يتم حلها بعد (لا تزال مفتوحة)؟ لا يمكن التراجع عن هذا الإجراء.`,
-      eliminaAncheNonRisolte: 'حذف البلاغات غير المحلولة أيضاً',
-      archivioManutenzioneEliminato: (n) => n > 0 ? `تم حذف ${n} بلاغات من الأرشيف.` : 'لا توجد بلاغات للحذف في هذه الفترة.',
-      nuovaSegnalazione: '+ بلاغ جديد',
-      segnalaGuasto: 'الإبلاغ عن عطل',
-      selezionaAula: 'اختر القاعة',
-      selezionaAulaManutenzione: 'الرجاء اختيار القاعة أولاً.',
-      tipoGuasto: 'نوع العطل',
-      elettrico: 'كهربائي',
-      informatico: 'معلوماتي',
-      strutturale: 'إنشائي',
-      altroTipoGuasto: 'أخرى',
-      selezionaTipoGuasto: 'الرجاء اختيار نوع العطل.',
-      descrizioneGuastoLabel: 'وصف المشكلة:',
-      descrizioneGuastoPlaceholder: 'صف المشكلة بالتفصيل (إلزامي)',
-      descrizioneObbligatoriaMessaggio: 'وصف العطل إلزامي.',
-      inviaSegnalazione: 'إرسال البلاغ',
-      segnalazioneInviata: 'تم إرسال البلاغ!',
-      segnalatoDa: 'تم الإبلاغ من قبل',
-      daRisolvere: 'قيد الحل',
-      risolto: 'تم الحل',
-      segnaComeRisolto: 'وضع علامة كـ تم الحل',
-      segnaComeDaRisolvere: 'وضع علامة كـ قيد الحل',
-      nessunaSegnalazione: 'لا توجد بلاغات في هذه الفئة.',
-      ruoloManutentore: 'الصيانة / تقنية المعلومات',
-      scegliRuolo: 'اختر الدور',
-      inLavorazione: 'قيد المعالجة',
-      segnaComeInLavorazione: 'بدء المعالجة',
-      riportaADaRisolvere: 'إعادة إلى قيد الحل',
-      dettaglioSegnalazione: 'تفاصيل البلاغ',
-      colAula: 'القاعة',
-      colSegnalatoDa: 'المُبلّغ',
-      colTipoGuasto: 'نوع العطل',
-      colStato: 'الحالة',
-      colData: 'التاريخ',
-      storicoTempistiche: 'السجل الزمني',
-      segnalatoIl: 'تم الإبلاغ في',
-      presoInCaricoIl: 'بدأت المعالجة في',
-      risoltoIl: 'تم الحل في',
-      nonAncora: 'ليس بعد',
-      diarioLavoro: 'سجل العمل',
-      diarioVuoto: 'لا توجد تحديثات مسجلة.',
-      diarioPlaceholder: 'اكتب تحديثًا عن التدخل...',
-      aggiungiAggiornamento: 'إضافة',
-      esportaExcel: 'تصدير Excel',
-      esportazioneNonDisponibile: 'التصدير إلى Excel غير متاح على هذا الجهاز.',
-      notifiche: 'الإشعارات',
-      centroNotifiche: 'مركز الإشعارات',
-      nessunaNotifica: 'لا توجد إشعارات حاليًا.',
-      segnaTutteLette: 'وضع علامة مقروء على الكل',
-      notificaApprovataTitolo: (aula) => `تم قبول الحجز: ${aula}`,
-      notificaRifiutataTitolo: (aula) => `تم رفض الحجز: ${aula}`,
-      notificaApprovataCorpo: (aula, data, ore) => `تم قبول طلبك لحجز "${aula}" بتاريخ ${data} (${ore}).`,
-      notificaRifiutataCorpo: (aula, data, ore) => `تم رفض طلبك لحجز "${aula}" بتاريخ ${data} (${ore}).`,
-      notifichePrenotazioniAttive: 'إشعارات الحجوزات',
-      notifichePrenotazioniSpiegazione: 'عند التعطيل، ستبقى إشعارات الحجوزات مرئية في مركز الإشعارات داخل التطبيق، لكن لن تصلك الإشعارات المنبثقة أو الصوت على الهاتف.',
-      notificheSegnalazioniAttive: 'إشعارات البلاغات',
-      notificheSegnalazioniSpiegazione: 'عند التعطيل، ستبقى إشعارات بلاغات الصيانة مرئية في مركز الإشعارات داخل التطبيق، لكن لن تصلك الإشعارات المنبثقة أو الصوت على الهاتف.',
-      notificaNuovaSegnalazioneTitolo: (aula) => `بلاغ جديد: ${aula}`,
-      notificaNuovaSegnalazioneCorpo: (utente, aula, guasto) => `${utente} أبلغ عن عطل ("${guasto}") في "${aula}".`,
-      notificaSegnalazioneInLavorazioneTitolo: (aula) => `تم استلام البلاغ: ${aula}`,
-      notificaSegnalazioneInLavorazioneCorpo: (aula) => `تم استلام بلاغك الخاص بـ "${aula}" وجارٍ العمل عليه.`,
-      notificaSegnalazioneRisoltaTitolo: (aula) => `تم حل البلاغ: ${aula}`,
-      notificaSegnalazioneRisoltaCorpo: (aula) => `تم حل بلاغك الخاص بـ "${aula}".`,
-      sbloccoImpronta: 'فتح ببصمة الإصبع',
-      sbloccoImprontaSpiegazione: 'عند إعادة فتح التطبيق ستحتاج لفتحه ببصمة الإصبع (أو التعرف على الوجه) بدلاً من إعادة إدخال كلمة المرور.',
-      sbloccoImprontaNonDisponibile: 'جهازك لا يحتوي على بصمة إصبع (أو وجه) مُعدّة في إعدادات الهاتف. قم بإعدادها أولاً قبل تفعيل هذا الخيار.',
-      sbloccoImprontaPrompt: 'فتح تطبيق إدارة القاعات DBALEX',
-      sbloccoImprontaSchermataTesto: 'التطبيق مقفل. استخدم بصمة الإصبع للمتابعة.',
-      sbloccoImprontaSchermataPulsante: 'فتح ببصمة الإصبع',
-      preferenze: 'التفضيلات',
-      aspetto: 'المظهر',
-      modalitaScuraAttiva: 'الوضع الداكن',
-      modalitaChiaraAttiva: 'الوضع الفاتح',
-      lingua: 'اللغة',
-      sezioneNotifiche: 'الإشعارات',
-      gruppoNotifichePrenotazione: 'الحجز',
-      gruppoNotificheManutenzione: 'الصيانة',
-      gruppoNotificheAulaStudio: 'قاعة الدراسة',
-      sezioneGestioneUtenti: 'إدارة المستخدمين',
-      notificaNuovaRichiestaTitolo: (aula) => `طلب حجز جديد: ${aula}`,
-      notificaNuovaRichiestaCorpo: (utente, aula, data) => `${utente} طلب حجز "${aula}" بتاريخ ${data}.`,
-      areaEsportaGestore: 'تصدير',
-      esportaExcelDettagliato: 'تصدير ملف Excel مفصّل',
-      esportazioneInCorso: 'جارٍ إنشاء الملف...',
-      esportazioneCompletata: (n) => `اكتمل التصدير: تم تضمين ${n} سجل.`,
-      nessunDatoDaEsportare: 'لا توجد بيانات للتصدير في الفترة المحددة.',
-      erroreEsportazione: 'حدث خطأ أثناء التصدير.',
-      colFasceOrarie: 'الفترات الزمنية',
-      colRichiestoDa: 'طلب من',
-      colSpeciale: 'خاص',
-      colRipetizione: 'تكرار أسبوعي',
-      colDescrizioneGuasto: 'الوصف',
-      colDataSegnalazione: 'تاريخ/وقت الإبلاغ',
-      colDataPresaInCarico: 'تاريخ/وقت بدء المعالجة',
-      colDataRisoluzione: 'تاريخ/وقت الحل',
-      registroAttivita: 'سجل النشاطات',
-      esportaRegistro: 'تصدير سجل النشاطات',
-      colTipoAzione: 'نوع الإجراء',
-      colDettaglio: 'تفاصيل',
-      nessunaAttivita: 'لا توجد أنشطة مسجلة للفلاتر المحددة.',
-      // NUOVE TRADUZIONI AR
-      profili: 'الملفات الشخصية',
-      notaClicRigaProfilo: 'اضغط على صف المستخدم لعرض أو تعديل ملفه الشخصي.',
-      modificaProfilo: 'تعديل الملف الشخصي',
-      profiloPersonale: 'ملفي الشخصي',
-      cambiaRuoloDaGestioneUtenti: 'يتم تغيير الدور من قسم إدارة المستخدمين.',
-      studente: 'طالب',
-      insegnante: 'معلم',
-      annoScolastico: 'السنة الدراسية',
-      dataNascita: 'تاريخ الميلاد',
-      eta: 'العمر',
-      dataRegistrazione: 'تاريخ التسجيل',
-      completaProfilo: 'أكمل ملفك الشخصي',
-      scegliTipo: 'اختر نوع المستخدم',
-      dataScadenza: 'تاريخ الانتهاء',
-      profiloScaduto: 'انتهت صلاحية ملفك الشخصي في',
-      profiloTemporaneo: 'ملف مؤقت',
-      finoA: 'حتى',
-      nessunProfilo: 'لا توجد ملفات شخصية',
-      filtraNomeEmail: 'بحث بالاسم أو البريد',
-      filtraRuolo: 'تصفية حسب الدور',
-      filtraClasse: 'تصفية حسب الصف',
-      filtraAnno: 'تصفية حسب السنة الدراسية',
-      reimpostaFiltri: 'إعادة تعيين الفلاتر',
-      profiloCompletato: 'تم إكمال الملف الشخصي بنجاح!',
-      profiloAggiornato: 'تم تحديث الملف الشخصي بنجاح.',
-      // NUOVE TRADUZIONI AR PER IMPOSTAZIONI AVANZATE
-      impostazioniAvanzate: 'الإعدادات المتقدمة',
-      impostazioniAvanzateDescrizione: 'خصّص صلاحيات كل مستخدم، مع تجاوز صلاحيات دوره الأساسي.',
-      nessunAltroUtente: 'لا يوجد مستخدمون آخرون.',
-      modificaBreve: '✎ تعديل',
-      impostaBreve: '✎ تعيين',
-      sezStruttura: 'البنية',
-      sezPrenotazioni: 'الحجوزات',
-      sezManutenzione: 'الصيانة',
-      sezUtentiDomini: 'المستخدمون والنطاقات',
-      sezBlocchi: 'الحظر',
-      sezReset: 'إعادة التعيين',
-      sezEsportazione: 'التصدير',
-      sezRuoliPersonalizzati: 'الأدوار المخصصة',
-      sezAulaStudio: 'قاعة الدراسة',
-      sezManuali: 'الأدلة',
-
-      // ---- معالج التهيئة الأولية (عربي) ----
-      wizardConfigVoceMenu: 'معالج الإعداد',
-      wizardConfigSottotitolo: 'قم بإعداد الفصول والقاعات والفترات الزمنية لقاعة الدراسة والعطلات بالترتيب. يمكنك إعادة فتحه في أي وقت للإكمال أو التصحيح.',
-      wizardConfigPasso: (n, totale) => `الخطوة ${n} من ${totale}`,
-      wizardConfigPassoClassiTitolo: 'الفصول',
-      wizardConfigPassoAuleTitolo: 'القاعات',
-      wizardConfigPassoFasceAuleTitolo: 'الفترات الزمنية للقاعات',
-      wizardConfigFasceAuleSpiegazione: 'إعداد واحد للفترات الزمنية، مشترك بين جميع القاعات في جميع الأقسام (الأساسية، الإعدادية، المهنية، المشتركة) — منفصل عن فترات قاعة الدراسة.',
-      wizardConfigAnticipoMinimoLabel: 'الحد الأدنى لأيام الحجز المسبق',
-      wizardConfigAnticipoMinimoSpiegazione: 'الحد الأدنى لعدد أيام الحجز المسبق اللازمة لحجز قاعة عامة، رقم واحد مشترك بين جميع الأقسام (الأساسية، الإعدادية، المهنية، المشتركة). من يحاول الحجز بمهلة أقصر يمكنه رغم ذلك إرسال طلب خاص، يحتاج إلى موافقة صريحة.',
-      wizardConfigPassoFasceTitolo: 'الفترات الزمنية لقاعة الدراسة',
-      wizardConfigPassoFerieTitolo: 'العطلات',
-      wizardConfigIndietro: '‹ السابق',
-      wizardConfigAvanti: 'التالي ›',
-      wizardConfigFine: 'إنهاء',
-      wizardConfigNomeItObbligatorio: 'الاسم بالإيطالية مطلوب.',
-      wizardConfigNomeArObbligatorio: 'الاسم بالعربية مطلوب.',
-      wizardConfigCapienzaObbligatoria: 'أدخل السعة.',
-      wizardConfigPostiObbligatori: 'أدخل عدد المقاعد.',
-      wizardConfigNomeArPlaceholder: 'الاسم بالعربية',
-      wizardConfigTabAulaStudioMedie: 'قاعة الدراسة · الإعدادية',
-      wizardConfigTabAulaStudioIpi: 'قاعة الدراسة · المعهد الصناعي',
-      wizardConfigCreaAulaStudioPrima: 'أنشئ أولاً قاعة دراسة واحدة على الأقل في خطوة "القاعات".',
-      wizardConfigFerieSpiegazione: 'سيتم تطبيق هذه التواريخ على جميع قاعات الدراسة الحالية (الإعدادية والمعهد الصناعي).',
-
-      // ---- AULA STUDIO (عربي) ----
-      navAulaStudio: 'قاعة الدراسة',
-      successo: 'تم بنجاح',
-      cognome: 'اسم العائلة',
-      oggi: 'اليوم',
-      salva: 'حفظ',
-      resetLabel: 'إعادة تعيين',
-      tipoLabel: 'النوع',
-      dettaglioLabel: 'التفاصيل',
-      permessoLabel: 'الصلاحية',
-      attivoLabel: 'مفعّل',
-      chiudiLabel: 'إغلاق',
-      aulaStudioTitoloSezione: 'قاعة الدراسة',
-      aulaStudioSchedaPrenota: 'حجز',
-      aulaStudioSchedaMiePrenotazioni: 'حجوزاتي',
-      aulaStudioPrenotazioniSospeseTitolo: 'الحجوزات معلّقة',
-      aulaStudioPrenotazioniSospeseTesto: 'الحجوزات الجديدة لهذه القاعة معلّقة حاليًا. حاول مرة أخرى لاحقًا.',
-      aulaStudioImpostazioniPrenotazioniSezione: 'الحجوزات',
-      aulaStudioImpostazioniPrenotazioniMedie: 'حجوزات الإعدادية',
-      aulaStudioImpostazioniPrenotazioniIpi: 'حجوزات المعهد الصناعي',
-      aulaStudioPrenotazioniAttivo: 'مفعّل',
-      aulaStudioPrenotazioniSospeso: 'معلّق',
-      aulaStudioScegliAula: 'اختر القاعة',
-      aulaStudioScegliGiorno: 'اختر اليوم',
-      aulaStudioNessunGiornoDisponibile: 'لا يوجد يوم متاح للحجز حاليًا.',
-      aulaStudioClasse: 'الفصل',
-      aulaStudioNumeroInClasse: 'الرقم في الفصل',
-      aulaStudioFasceOrarie: 'الفترات الزمنية',
-      aulaStudioListaAttesa: (n) => `قائمة الانتظار (${n})`,
-      aulaStudioPostiLiberi: (n) => `${n} مقعد متاح`,
-      aulaStudioFasciaGiaIniziata: 'الفترة بدأت بالفعل',
-      aulaStudioPrenota: 'احجز',
-      aulaStudioNessunaPrenotazione: 'لا توجد حجوزات.',
-      aulaStudioStatoConfermata: 'مؤكد',
-      aulaStudioStatoInAttesa: 'في قائمة الانتظار',
-      aulaStudioCompilaDatiStudente: 'يرجى إدخال الاسم واللقب والفصل والرقم.',
-      aulaStudioSelezionaAlmenoUnaFascia: 'اختر فترة زمنية واحدة على الأقل.',
-      aulaStudioBloccoAttivoMessaggio: (data) => `الحجز غير مسموح: حظر ساري حتى ${data}.`,
-      aulaStudioConflittoAltraAula: (fascia) => `لديك حجز بالفعل لهذه الفترة ${fascia} في قاعة أخرى.`,
-      aulaStudioPrenotazioneConfermata: 'تم تأكيد الحجز.',
-      aulaStudioPrenotazioneInAttesa: 'تمت إضافتك إلى قائمة الانتظار: سيصلك إشعار إذا توفر مقعد.',
-      aulaStudioPrenotazioneParzialeAttesa: 'تم تأكيد بعض الفترات، والبعض الآخر في قائمة الانتظار.',
-      aulaStudioErroreGenerico: 'حدث خطأ ما. حاول مرة أخرى.',
-      aulaStudioPalliniMessaggio: (n) => `تنبيه: ${n} نقطة حمراء في هذا الفصل الدراسي.`,
-      aulaStudioNotificaPromossoTitolo: 'تم تأكيد الحجز',
-      aulaStudioNotificaPromossoCorpo: (aula, data, fascia) => `تم تأكيد حجزك في ${aula} يوم ${data} (${fascia}): توفر مقعد.`,
-      aulaStudioTitoloAppello: 'قاعة الدراسة — الحضور',
-      aulaStudioEsportaGiorno: 'تصدير اليوم (Excel)',
-      aulaStudioStudenti: 'طلاب',
-      aulaStudioAggiungiManualmente: '+ إضافة طالب يدويًا',
-      aulaStudioAggiuntaManuale: 'أُضيف يدويًا',
-      aulaStudioColNome: 'الاسم الكامل',
-      aulaStudioColStato: 'الحالة',
-      aulaStudioColPresenza: 'الحضور',
-      aulaStudioColPallini: 'النقاط الحمراء في الفصل الدراسي',
-      aulaStudioMotivoObbligatorio: 'السبب مطلوب.',
-      aulaStudioMotivoBloccoAutomatico: (n) => `حظر قرره المسؤول بعد النقطة الحمراء رقم ${n} في الفصل الدراسي.`,
-      aulaStudioNuovoPallino: 'نقطة حمراء جديدة',
-      aulaStudioMotivoPlaceholder: 'السبب (مثال: لا يحترم الهدوء)',
-      aulaStudioAggiungiPallino: 'إضافة نقطة',
-      aulaStudioTerzoPallinoTitolo: 'النقطة الحمراء الثالثة في الفصل الدراسي',
-      aulaStudioGiorniLavorativi: 'أيام العمل للحظر:',
-      aulaStudioAzioneBlocca: 'حظر لعدد أيام عمل',
-      aulaStudioAzioneRifiuta: 'رفض الحجز',
-      aulaStudioAzioneAltraPossibilita: 'منح فرصة أخرى',
-      aulaStudioPresenzaPresente: 'حاضر',
-      aulaStudioPresenzaAssente: 'غائب',
-      aulaStudioPresenzaInRitardo: 'متأخر',
-      aulaStudioPresenzaUscitoAnticipo: 'خرج مبكرًا',
-      aulaStudioSceglieStato: 'اختر الحالة',
-      aulaStudioNFasceSelezionate: (n) => `${n} فترات محددة`,
-      fatto: 'تم',
-      aulaStudioPallino1: 'النقطة الأولى',
-      aulaStudioPallino2: 'النقطة الثانية',
-      aulaStudioPallino3: 'النقطة الثالثة (حظر)',
-      aulaStudioImpostazioniTitolo: 'إعدادات قاعة الدراسة',
-      aulaStudioPostiTotali: 'إجمالي المقاعد لكل فترة',
-      aulaStudioAnticipoMassimo: 'أقصى مدة للحجز المسبق (أيام)',
-      aulaStudioAggiungiFascia: '+ إضافة فترة زمنية',
-      aulaStudioFerieExtra: 'عطلات إضافية',
-      aulaStudioAggiungiFerie: '+ إضافة فترة عطلة',
-      aulaStudioSemestri: 'الفصول الدراسية (لإعادة ضبط النقاط الحمراء)',
-      aulaStudioSemestriSpiegazione: 'الصيغة MM-DD. يتم صفر النقاط الحمراء تلقائيًا مع بداية كل فصل دراسي.',
-      aulaStudioSemestre1: 'بداية الفصل الدراسي الأول',
-      aulaStudioSemestre2: 'بداية الفصل الدراسي الثاني',
-      aulaStudioAlmenoUnaFascia: 'أضف فترة زمنية واحدة على الأقل.',
-      aulaStudioFormatoOrarioNonValido: 'صيغة الوقت غير صحيحة، استخدم HH:MM.',
-      aulaStudioFormatoDataNonValido: 'صيغة التاريخ غير صحيحة، استخدم YYYY-MM-DD.',
-      aulaStudioConfigSalvata: 'تم حفظ الإعدادات.',
-      aulaStudioTipoMedie: 'متوسطة',
-      aulaStudioTipoIpi: 'IPI',
-      aulaStudioRegistrazioneTitolo: 'تسجيل قاعة الدراسة',
-      aulaStudioRegistrazioneSottotitolo: 'مرة واحدة فقط: ستُستخدم بياناتك في كل الحجوزات القادمة.',
-      aulaStudioSceglieTipoScuola: 'اختر نوع المدرسة',
-      aulaStudioSceglieClasse: 'اختر الفصل',
-      aulaStudioScegliereClasse: 'يجب اختيار فصل.',
-      aulaStudioNessunaClasseDisponibile: 'لا يوجد فصل متاح لهذا النوع من المدرسة. تواصل مع الإدارة.',
-      aulaStudioConfermaRegistrazione: 'تأكيد التسجيل',
-      aulaStudioGiornoAttivo: 'يوم متاح للحجز',
-      aulaStudioColNumero: 'الرقم',
-      aulaStudioColGiorno: 'اليوم',
-      aulaStudioColAzioni: 'إجراءات',
-      aulaStudioSoloStudenti: 'قاعة الدراسة متاحة فقط للطلاب.',
-      classiDaClassificare: 'غير مصنّف',
-      classificaComeMedie: 'تصنيف الكل كمتوسطة',
-      classificaComeIpi: 'تصنيف الكل كـ IPI',
-      confermaClassificaClassiBulk: (n, tipo) => `هل تريد تصنيف كل الفصول غير المصنّفة (${n}) كـ ${tipo}؟ لا يمكن التراجع عن هذا الإجراء دفعة واحدة.`,
-      avanti: 'التالي'
-    }
-  };
-  const val = dict[lang]?.[key] || dict['it'][key] || key;
-  return typeof val === 'function' ? val(...args) : val;
-};
-
 const AppLogo = ({ style }) => (
   <Image
     source={require('../../assets/logo.png')}
@@ -1489,116 +251,6 @@ const AppLogo = ({ style }) => (
     resizeMode="contain"
   />
 );
-
-const mostraAlert = (titolo, messaggio) => {
-  if (Platform.OS === 'web') alert(`${titolo ? titolo + '\n' : ''}${messaggio}`);
-  else Alert.alert(titolo, messaggio);
-};
-
-// ---- Notifiche push (Expo) ----
-// Da SDK 53, expo-notifications non è più utilizzabile dentro Expo Go: il solo import del
-// modulo (a prescindere da come viene usato) lancia un'eccezione su Android — vedi
-// https://docs.expo.dev/develop/development-builds/introduction/. Caricato quindi solo fuori
-// da Expo Go: dentro Expo Go l'app resta perfettamente funzionante, semplicemente senza
-// notifiche push (il centro notifiche in-app, salvato su Firestore, non dipende da questo).
-const Notifications: typeof import('expo-notifications') | null = isRunningInExpoGo()
-  ? null
-  : require('expo-notifications');
-
-// Definisce come le notifiche vengono mostrate quando l'app è in primo piano.
-if (Notifications) {
-  Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowAlert: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-      shouldShowBanner: true,
-      shouldShowList: true,
-    }),
-  });
-}
-
-/** Richiede il permesso, registra il canale Android e restituisce il token push del dispositivo (null su web, in Expo Go, o se negato). */
-const registraPushTokenDispositivo = async () => {
-  try {
-    if (Platform.OS === 'web') return null;
-    if (!Notifications) return null;
-    if (!Device.isDevice) return null;
-
-    if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('default', {
-        name: 'default',
-        importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 250, 250, 250],
-        lightColor: '#C9A227'
-      });
-    }
-
-    const { status: statoEsistente } = await Notifications.getPermissionsAsync();
-    let statoFinale = statoEsistente;
-    if (statoEsistente !== 'granted') {
-      const { status } = await Notifications.requestPermissionsAsync();
-      statoFinale = status;
-    }
-    if (statoFinale !== 'granted') return null;
-
-    const projectId = Constants?.expoConfig?.extra?.eas?.projectId || Constants?.easConfig?.projectId;
-    const tokenResponse = await Notifications.getExpoPushTokenAsync(
-      projectId ? { projectId } : undefined
-    );
-    return tokenResponse.data;
-  } catch (e) {
-    console.warn('Impossibile registrare il token per le notifiche push:', e);
-    return null;
-  }
-};
-
-/** Invia una notifica push tramite il servizio Expo a un token già registrato. */
-const inviaNotificaPush = async (pushToken, titolo, corpo, extra) => {
-  if (!pushToken) return;
-  try {
-    await fetch('https://exp.host/--/api/v2/push/send', {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Accept-encoding': 'gzip, deflate',
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        to: pushToken,
-        title: titolo,
-        body: corpo,
-        sound: 'default',
-        data: extra || {}
-      })
-    });
-  } catch (e) {
-    console.warn('Invio notifica push non riuscito:', e);
-  }
-};
-
-const getThemeColors = (isDark) => ({
-  bg: isDark ? '#151E2E' : '#EDEBE4',
-  surface: isDark ? '#1E2838' : '#F9F8F4',
-  surfaceAlt: isDark ? '#242F42' : '#F2F0EA',
-  border: isDark ? '#3C4A63' : '#DFDCD2',
-  textMain: isDark ? '#F5F7FA' : '#2B2A24',
-  textMuted: isDark ? '#98A6BA' : '#7A776E',
-  textSub: isDark ? '#CDD7E3' : '#423F38',
-  primary: '#C9A227',
-  primaryText: '#111827',
-  danger: isDark ? '#F87171' : '#C4453D',
-  success: isDark ? '#34D399' : '#3F8F63',
-  warning: isDark ? '#FBBF24' : '#C98A2E',
-  warningText: '#2B2A24',
-  moveBtn: isDark ? '#3F4D67' : '#D6D3C8',
-  altRow: isDark ? '#1A2434' : '#EFEDE6',
-  overlay: isDark ? 'rgba(15,21,33,0.75)' : 'rgba(40,40,36,0.40)',
-  placeholder: isDark ? '#8FA0B6' : '#8C8980',
-  shadow: isDark ? '#000000' : '#2B2A24',
-  watermarkOpacity: isDark ? 0.14 : 0.10
-});
-
 
 const getCategorieVisibili = (ruolo, lang) => {
   const visibili: any[] = [];
@@ -1667,6 +319,17 @@ export const TIPI_REGISTRO = {
   PRESA_IN_CARICO_SEGNALAZIONE: 'presa_in_carico_segnalazione',
   RISOLUZIONE_SEGNALAZIONE: 'risoluzione_segnalazione',
   CARICAMENTO_MANUALE: 'caricamento_manuale'
+};
+
+/** Se l'email è stata verificata dopo l'ultimo accesso, rinnova il token letto dalle regole del database. */
+const aggiornaTokenVerifica = async (utente: any) => {
+  if (!utente?.emailVerified) return;
+  try {
+    const { claims } = await utente.getIdTokenResult();
+    if (!claims.email_verified) await utente.getIdToken(true);
+  } catch (e) {
+    console.warn('Token non rinnovato:', e);
+  }
 };
 
 export default function App() {
@@ -1744,21 +407,23 @@ export default function App() {
   // Fasce orarie delle aule generali: un'unica configurazione condivisa da tutte le sezioni
   // (Scuola Base, Media, Professionale, Comuni), modificabile da Impostazioni → Configurazione
   // guidata. Sostituisce la vecchia costante fissa FASCE_ORARIE.
-  const { fasce: fasceOrarieAule } = useFasceOrarieAule(db);
+  const { fasce: fasceOrarieAule } = useFasceOrarieAule(db, user?.uid);
   const FASCE_ORARIE = useMemo(() => fasceOrarieAuleComeStringhe(fasceOrarieAule), [fasceOrarieAule]);
   // Giorni minimi di anticipo richiesti per prenotare un'aula generale (Scuola Base, Media,
   // Professionale, Comuni), configurabile da Impostazioni → Configurazione guidata → Aule.
   // Sotto questo limite l'utente può comunque inviare una richiesta speciale (vedi
   // inviaPrenotazione), che finisce in Gestione Prenotazioni → ★ Speciali come le ricorrenti
   // oltre il limite normale, con lo stesso identico iter di approvazione.
-  const { regole: regolePrenotazioneAule } = useRegolePrenotazioneAule(db);
+  const { regole: regolePrenotazioneAule } = useRegolePrenotazioneAule(db, user?.uid);
+  const [erroreDati, setErroreDati] = useState(false); // true se il database non sta inviando aggiornamenti
+  const [invioPrenotazione, setInvioPrenotazione] = useState(false); // true mentre si salva: evita il doppio tocco
   const [prenotazioni, setPrenotazioni] = useState<any[]>([]);
   const [dominiLista, setDominiLista] = useState<any[]>([]);
   const [classiLista, setClassiLista] = useState<any[]>([]);
   const [utentiLista, setUtentiLista] = useState<any[]>([]);
   const [sezioniLista, setSezioniLista] = useState<any[]>([]);
   // Aula Studio: stato attivo/sospeso delle prenotazioni (Medie e IPI), lo stesso interruttore di Impostazioni → Aula Studio.
-  const { prenotazioniAttive: aulaStudioPrenotazioniAttive } = useAulaStudioPrenotazioniAttive(db);
+  const { prenotazioniAttive: aulaStudioPrenotazioniAttive } = useAulaStudioPrenotazioniAttive(db, user?.uid);
 
   // ---- SEZIONI FISSE E CLASSI-COME-AULE ----
   // La sezione scelta è la Scuola Professionale? (si riconosce dalla chiave interna, non dal nome:
@@ -1821,20 +486,20 @@ export default function App() {
   const [resetTipoSelezionato, setResetTipoSelezionato] = useState('prenotazioni');
   const [esportazioneInCorso, setEsportazioneInCorso] = useState(false);
   const [resetModalita, setResetModalita] = useState('mensile');
-  const [resetMeseSelezionato, setResetMeseSelezionato] = useState(new Date().toISOString().slice(0, 7));
+  const [resetMeseSelezionato, setResetMeseSelezionato] = useState(dataLocale().slice(0, 7));
   const [resetAnnoSelezionato, setResetAnnoSelezionato] = useState(String(new Date().getFullYear()));
   const [resetMeseDropdownAperto, setResetMeseDropdownAperto] = useState(false);
 
   // ---- BLOCCA UTENTI ----
   const [bloccaModalita, setBloccaModalita] = useState('mensile');
-  const [bloccaMeseSelezionato, setBloccaMeseSelezionato] = useState(new Date().toISOString().slice(0, 7));
+  const [bloccaMeseSelezionato, setBloccaMeseSelezionato] = useState(dataLocale().slice(0, 7));
   const [bloccaAnnoSelezionato, setBloccaAnnoSelezionato] = useState(String(new Date().getFullYear()));
   const [bloccaMeseDropdownAperto, setBloccaMeseDropdownAperto] = useState(false);
   const [bloccaCercaQuery, setBloccaCercaQuery] = useState('');
 
   // ---- ARCHIVIO MANUTENZIONE ----
   const [archivioManutenzioneModalita, setArchivioManutenzioneModalita] = useState('mensile');
-  const [archivioManutenzioneMeseSelezionato, setArchivioManutenzioneMeseSelezionato] = useState(new Date().toISOString().slice(0, 7));
+  const [archivioManutenzioneMeseSelezionato, setArchivioManutenzioneMeseSelezionato] = useState(dataLocale().slice(0, 7));
   const [archivioManutenzioneAnnoSelezionato, setArchivioManutenzioneAnnoSelezionato] = useState(String(new Date().getFullYear()));
   const [archivioManutenzioneMeseDropdownAperto, setArchivioManutenzioneMeseDropdownAperto] = useState(false);
   // Reset segnalazioni: di base elimina solo le "Risolto"; spuntando questa casella elimina anche quelle ancora aperte (es. di aule cancellate).
@@ -1870,7 +535,7 @@ export default function App() {
   // ---- PRENOTAZIONE MODALE ----
   const [aulaInPrenotazione, setAulaInPrenotazione] = useState<any>(null);
   const [dataPrenotazioneObj, setDataPrenotazioneObj] = useState(new Date());
-  const [dataPrenotazione, setDataPrenotazione] = useState(new Date().toISOString().split('T')[0]);
+  const [dataPrenotazione, setDataPrenotazione] = useState(dataLocale());
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [ripeti, setRipeti] = useState(false);
   const [dataFineRipetizione, setDataFineRipetizione] = useState('');
@@ -1982,7 +647,7 @@ export default function App() {
   const [registroDettaglio, setRegistroDettaglio] = useState<any>(null); // solo Android: riga registro attività selezionata
   const [filtroTipoRegistro, setFiltroTipoRegistro] = useState('Tutte');
   const [filtroModalitaRegistro, setFiltroModalitaRegistro] = useState('mensile');
-  const [filtroMeseRegistro, setFiltroMeseRegistro] = useState(new Date().toISOString().slice(0, 7));
+  const [filtroMeseRegistro, setFiltroMeseRegistro] = useState(dataLocale().slice(0, 7));
   const [filtroAnnoRegistro, setFiltroAnnoRegistro] = useState(String(new Date().getFullYear()));
   const [filtroTipoRegistroDropdownAperto, setFiltroTipoRegistroDropdownAperto] = useState(false);
   const [filtroMeseRegistroDropdownAperto, setFiltroMeseRegistroDropdownAperto] = useState(false);
@@ -2067,7 +732,7 @@ export default function App() {
   // Carica il registro attività (usato nelle impostazioni)
   const caricaRegistroAttivita = async () => {
     try {
-      const snap = await getDocs(collection(db, 'registro_attivita'));
+      const snap = await getDocs(query(collection(db, 'registro_attivita'), orderBy('timestamp', 'desc'), limit(2000)));
       const lista = snap.docs.map(d => ({ id: d.id, ...(d.data() as any) }));
       lista.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
       setRegistroAttivita(lista);
@@ -2156,7 +821,7 @@ export default function App() {
           }
 
           // 2. Controllo scadenza profilo temporaneo
-          if (datiUtente.dataScadenza && new Date(datiUtente.dataScadenza) < new Date()) {
+          if (datiUtente.dataScadenza && String(datiUtente.dataScadenza).slice(0, 10) < dataLocale()) {
             await updateDoc(doc(db, 'users', firebaseUser.uid), { bloccato: true });
             await signOut(auth);
             setLoading(false);
@@ -2204,7 +869,7 @@ export default function App() {
           setNecessitaDatiAulaStudio(datiUtente.role === 'studente' && !datiUtente.aulaStudioProfiloCompletato);
           // MODIFICATO: le classi (con il campo "tipo" Medie/IPI) servono già
           // durante la schermata di completamento profilo, che va in scena
-          // PRIMA di caricaDatiGenerali(): le carichiamo qui a parte.
+          // PRIMA del caricamento dei dati: le carichiamo qui a parte.
           try {
             const snapClassiPrecoce = await getDocs(collection(db, 'classi'));
             setClassiLista(snapClassiPrecoce.docs.map(d => ({ id: d.id, ...(d.data() as any) })).sort((a, b) => (a.ordine ?? 0) - (b.ordine ?? 0)));
@@ -2221,10 +886,6 @@ export default function App() {
         setEmailNonVerificata(false);
         if (!bypassVerificaEmail) {
           try { await updateDoc(doc(db, 'users', firebaseUser.uid), { emailVerified: true }); } catch (e) {}
-        }
-        // Se non deve completare profilo, carica i dati
-        if (!profiloDaCompletare) {
-          caricaDatiGenerali();
         }
       }
 
@@ -2354,9 +1015,10 @@ export default function App() {
       if (auth.currentUser) {
         await auth.currentUser.reload();
         if (auth.currentUser.emailVerified) {
+          // Il database controlla l'email nel token: va rinnovato, altrimenti resta "non verificata" per un'ora.
+          await auth.currentUser.getIdToken(true);
           setEmailNonVerificata(false);
           await updateDoc(doc(db, 'users', auth.currentUser.uid), { emailVerified: true });
-          caricaDatiGenerali();
         } else {
           mostraAlert(t('attenzione', lang), t('emailNonVerificataAncora', lang));
         }
@@ -2388,6 +1050,11 @@ export default function App() {
   // ---- LOGOUT ----
   const handleLogout = async () => {
     setUser(null);
+    setUtentiLista([]);
+    setPrenotazioni([]);
+    setManutenzioneLista([]);
+    setNotificheLista([]);
+    setErroreDati(false);
     setUserRole('utente');
     setEmailNonVerificata(false);
     setSezioneSelezionata(null);
@@ -2451,7 +1118,6 @@ export default function App() {
         });
         await avvisaChiConfermaInsegnanti();
         setProfiloDaCompletare(false);
-        caricaDatiGenerali();
         mostraAlert('', lang === 'ar'
           ? 'تم إرسال طلبك. ستقوم السكرتارية أو المدير بتأكيد أنك معلم، وبعدها ستظهر لك وظائف المعلمين.'
           : 'Richiesta inviata. La Segreteria o il Direttore confermeranno che sei un insegnante: dopo la conferma vedrai le funzioni degli insegnanti.');
@@ -2487,7 +1153,6 @@ export default function App() {
       }
       setUserRole(tipoUtenteScelto);
       setProfiloDaCompletare(false);
-      caricaDatiGenerali();
       mostraAlert('', t('profiloCompletato', lang) || 'Profilo completato con successo!');
     } catch (e) {
       mostraAlert(t('errore', lang), e.message);
@@ -2537,7 +1202,6 @@ export default function App() {
             conferma ? 'Sei stato confermato come insegnante' : 'Richiesta insegnante rifiutata', '', {});
         }
       } catch (e) {}
-      caricaDatiGenerali();
     } catch (e) {
       mostraAlert(t('errore', lang), e.message);
     }
@@ -2568,7 +1232,6 @@ export default function App() {
         cognomeStudente: cognomeSep,
       });
       setNecessitaDatiAulaStudio(false);
-      caricaDatiGenerali();
     } catch (e) {
       mostraAlert(t('errore', lang), e.message);
     } finally {
@@ -2577,107 +1240,143 @@ export default function App() {
   };
 
   // ---- CARICA DATI GENERALI (aule, prenotazioni, utenti, sezioni, manutenzione, notifiche) ----
-  const caricaDatiGenerali = async () => {
-    try {
-      let snapAule = await getDocs(collection(db, 'aule'));
-      if (snapAule.empty) {
-        const auleIniziali = [
-          { nome: 'Aula Magna', nomeAr: 'القاعة الكبرى', capienza: '120', sezione: 'Scuola Base', ordine: 0 },
-          { nome: 'Laboratorio 1', nomeAr: 'المختبر ١', capienza: '25', sezione: 'Scuola Base', ordine: 1 },
-          { nome: 'Aula 1A', nomeAr: 'فصل ١أ', capienza: '30', sezione: 'Scuola Base', ordine: 0 },
-          { nome: 'Aula 2B', nomeAr: 'فصل ٢ب', capienza: '28', sezione: 'Scuola Base', ordine: 1 },
-          { nome: 'Officina Meccanica', nomeAr: 'ورشة الميكانيكا', capienza: '20', sezione: 'Scuola Professionale', ordine: 0 },
-          { nome: 'Lab Elettrico', nomeAr: 'مختبر الكهرباء', capienza: '18', sezione: 'Scuola Professionale', ordine: 1 },
-          { nome: 'Sala Consiliare', nomeAr: 'قاعة المجلس', capienza: '50', sezione: 'Comuni', ordine: 0 },
-          { nome: 'Sala Polifunzionale', nomeAr: 'القاعة متعددة الأغراض', capienza: '80', sezione: 'Comuni', ordine: 1 }
-        ];
-        for (const a of auleIniziali) { await addDoc(collection(db, 'aule'), a); }
-        snapAule = await getDocs(collection(db, 'aule'));
+  // Al primo avvio su un database vuoto il Direttore crea gli elenchi di partenza.
+  const creaDatiIniziali = async () => {
+    const vuota = async (nome: string) => (await getDocsFromServer(query(collection(db, nome), limit(1)))).empty;
+    if (await vuota('aule')) {
+      const auleIniziali = [
+        { nome: 'Aula Magna', nomeAr: 'القاعة الكبرى', capienza: '120', sezione: 'Scuola Base', ordine: 0 },
+        { nome: 'Laboratorio 1', nomeAr: 'المختبر ١', capienza: '25', sezione: 'Scuola Base', ordine: 1 },
+        { nome: 'Aula 1A', nomeAr: 'فصل ١أ', capienza: '30', sezione: 'Scuola Base', ordine: 0 },
+        { nome: 'Aula 2B', nomeAr: 'فصل ٢ب', capienza: '28', sezione: 'Scuola Base', ordine: 1 },
+        { nome: 'Officina Meccanica', nomeAr: 'ورشة الميكانيكا', capienza: '20', sezione: 'Scuola Professionale', ordine: 0 },
+        { nome: 'Lab Elettrico', nomeAr: 'مختبر الكهرباء', capienza: '18', sezione: 'Scuola Professionale', ordine: 1 },
+        { nome: 'Sala Consiliare', nomeAr: 'قاعة المجلس', capienza: '50', sezione: 'Comuni', ordine: 0 },
+        { nome: 'Sala Polifunzionale', nomeAr: 'القاعة متعددة الأغراض', capienza: '80', sezione: 'Comuni', ordine: 1 }
+      ];
+      for (const a of auleIniziali) await addDoc(collection(db, 'aule'), a);
+    }
+    if (await vuota('classi')) {
+      for (let i = 0; i < CLASSI_DISPONIBILI.length; i++) await addDoc(collection(db, 'classi'), { nome: CLASSI_DISPONIBILI[i], ordine: i });
+    }
+    const snapSezioni = await getDocsFromServer(collection(db, 'sezioni'));
+    if (snapSezioni.empty) {
+      for (let i = 0; i < SEZIONI_INIZIALI.length; i++) await addDoc(collection(db, 'sezioni'), { nome: SEZIONI_INIZIALI[i], ordine: i });
+    }
+    if (!snapSezioni.docs.some((d) => (d.data() as any).speciale === 'aulaStudio')) {
+      const ordineMax = snapSezioni.docs.reduce((max, d) => Math.max(max, (d.data() as any).ordine ?? 0), snapSezioni.empty ? SEZIONI_INIZIALI.length - 1 : -1);
+      await addDoc(collection(db, 'sezioni'), { nome: 'Aula Studio', nomeAr: 'قاعة الدراسة', ordine: ordineMax + 1, speciale: 'aulaStudio' });
+    }
+  };
+
+  // Sezioni fisse: ogni sezione riconosciuta riceve una CHIAVE permanente (base, professionale, tevt, comuni).
+  // La chiave non cambia quando si rinomina la sezione e non permette di eliminarla. Una sola sezione per chiave.
+  const assegnaChiaviSezioni = (elenco: any[]) => {
+    const chiaviUsate = new Set<string>(elenco.filter((x) => x.chiave).map((x) => x.chiave));
+    const daSalvare: { id: string; chiave: string }[] = [];
+    const sezioni = [...elenco].sort((a, b) => (a.ordine ?? 0) - (b.ordine ?? 0)).map((x) => {
+      if (x.chiave || x.speciale) return x;
+      const k = chiaveSezione(x);
+      if (!k || chiaviUsate.has(k)) return x;
+      chiaviUsate.add(k);
+      daSalvare.push({ id: x.id, chiave: k });
+      return { ...x, chiave: k };
+    });
+    return { sezioni, daSalvare };
+  };
+
+  const datiAttivi = !!user && !emailNonVerificata && !profiloDaCompletare;
+  // Chi gestisce vede anche l'ultimo anno; agli altri bastano le prenotazioni dal mese in corso.
+  const vedeArchivioPrenotazioni = puoApprovarePrenotazioni(userRole) || puoGestireAule(userRole)
+    || Object.values(utentiLista.find((u) => u.id === user?.uid)?.permessiSovrascritti || {}).some((v) => v === true);
+
+  // Dati sempre aggiornati: si scaricano una volta, poi il database invia solo le modifiche.
+  // (Prima ogni cambio di pagina riscaricava tutto.)
+  const ascolta = (origine: any, ricevi: (elenco: any[]) => void) =>
+    onSnapshot(
+      origine,
+      (snap: any) => {
+        setErroreDati(false);
+        ricevi(snap.docs.map((d: any) => ({ id: d.id, ...d.data() })));
+      },
+      (e: any) => {
+        console.warn('Dati non aggiornati:', e);
+        setErroreDati(true);
       }
-      setAule(snapAule.docs.map(d => ({ id: d.id, ...(d.data() as any) })).sort((a, b) => (a.ordine ?? 0) - (b.ordine ?? 0)));
+    );
+  const perOrdine = (a: any, b: any) => (a.ordine ?? 0) - (b.ordine ?? 0);
 
-      const snapPrenotazioni = await getDocs(collection(db, 'prenotazioni'));
-      setPrenotazioni(snapPrenotazioni.docs.map(d => ({ id: d.id, ...d.data() })));
-
-      const snapDomini = await getDocs(collection(db, 'allowed_domains'));
-      setDominiLista(snapDomini.docs.map(d => ({ id: d.id, ...d.data() })));
-
-      let snapClassi = await getDocs(collection(db, 'classi'));
-      if (snapClassi.empty) {
-        for (let i = 0; i < CLASSI_DISPONIBILI.length; i++) {
-          await addDoc(collection(db, 'classi'), { nome: CLASSI_DISPONIBILI[i], ordine: i });
+  useEffect(() => {
+    if (!datiAttivi) return;
+    if (userRole === 'gestore') creaDatiIniziali().catch((e) => console.warn('Dati iniziali non creati:', e));
+    const chiusure = [
+      ascolta(collection(db, 'aule'), (l) => setAule(l.sort(perOrdine))),
+      ascolta(collection(db, 'classi'), (l) => setClassiLista(l.sort(perOrdine))),
+      ascolta(collection(db, 'users'), setUtentiLista),
+      ascolta(collection(db, 'allowed_domains'), (l) => {
+        setDominiLista(l);
+        // Copia letta dalle regole di sicurezza: il controllo del dominio vale anche fuori dall'app.
+        if (puoGestireDominiEmail(userRole)) {
+          const domini = l.map((d) => String(d.domain || '').toLowerCase()).filter(Boolean).sort();
+          setDoc(doc(db, 'configurazione', 'dominiConsentiti'), { domini }).catch((e) => console.warn('Domini non sincronizzati:', e));
         }
-        snapClassi = await getDocs(collection(db, 'classi'));
-      }
-      setClassiLista(snapClassi.docs.map(d => ({ id: d.id, ...(d.data() as any) })).sort((a, b) => (a.ordine ?? 0) - (b.ordine ?? 0)));
-
-      const snapUtenti = await getDocs(collection(db, 'users'));
-      setUtentiLista(snapUtenti.docs.map(d => ({ id: d.id, ...d.data() })));
-
-      let snapSezioni = await getDocs(collection(db, 'sezioni'));
-      if (snapSezioni.empty) {
-        for (let i = 0; i < SEZIONI_INIZIALI.length; i++) {
-          await addDoc(collection(db, 'sezioni'), { nome: SEZIONI_INIZIALI[i], ordine: i });
+      }),
+      ascolta(collection(db, 'sezioni'), (l) => {
+        const { sezioni, daSalvare } = assegnaChiaviSezioni(l);
+        setSezioniLista(sezioni);
+        if (userRole === 'gestore') {
+          daSalvare.forEach((x) => updateDoc(doc(db, 'sezioni', x.id), { chiave: x.chiave }).catch((e) => console.warn('Chiave sezione non salvata:', e)));
         }
-        snapSezioni = await getDocs(collection(db, 'sezioni'));
-      }
-      let sezioniArr = snapSezioni.docs.map(d => ({ id: d.id, ...(d.data() as any) }));
-      if (!sezioniArr.some((s: any) => s.speciale === 'aulaStudio')) {
-        const ordineMax = sezioniArr.reduce((max: number, s: any) => Math.max(max, s.ordine ?? 0), -1);
-        await addDoc(collection(db, 'sezioni'), { nome: 'Aula Studio', nomeAr: 'قاعة الدراسة', ordine: ordineMax + 1, speciale: 'aulaStudio' });
-        const snapSezioni2 = await getDocs(collection(db, 'sezioni'));
-        sezioniArr = snapSezioni2.docs.map(d => ({ id: d.id, ...(d.data() as any) }));
-      }
-      // Sezioni fisse: ogni sezione riconosciuta riceve una CHIAVE permanente (base, professionale, tevt,
-      // comuni). La chiave non cambia quando si rinomina la sezione e non permette di eliminarla.
-      // Una sola sezione per chiave; il Direttore la salva nel database la prima volta che apre l'app.
-      sezioniArr.sort((a: any, b: any) => (a.ordine ?? 0) - (b.ordine ?? 0));
-      const chiaviUsate = new Set<string>(sezioniArr.filter((x: any) => x.chiave).map((x: any) => x.chiave));
-      const daSalvare: any[] = [];
-      sezioniArr = sezioniArr.map((x: any) => {
-        if (x.chiave || x.speciale) return x;
-        const k = chiaveSezione(x);
-        if (!k || chiaviUsate.has(k)) return x;
-        chiaviUsate.add(k);
-        daSalvare.push({ id: x.id, chiave: k });
-        return { ...x, chiave: k };
-      });
-      if (daSalvare.length > 0 && userRole === 'gestore') {
-        Promise.all(daSalvare.map((x) => updateDoc(doc(db, 'sezioni', x.id), { chiave: x.chiave }))).catch((e) => console.warn('Chiavi sezioni non salvate:', e));
-      }
-      setSezioniLista(sezioniArr);
+      }),
+      ascolta(collection(db, 'manutenzione'), setManutenzioneLista),
+      ascolta(query(collection(db, 'notifiche'), where('utenteId', '==', user.uid)), (l) =>
+        setNotificheLista(l.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')))),
+    ];
+    return () => chiusure.forEach((chiudi) => chiudi());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [datiAttivi, user?.uid, userRole]);
 
-      const snapManutenzione = await getDocs(collection(db, 'manutenzione'));
-      setManutenzioneLista(snapManutenzione.docs.map(d => ({ id: d.id, ...d.data() })));
+  useEffect(() => {
+    if (!datiAttivi) return;
+    const oggi = new Date();
+    const dal = vedeArchivioPrenotazioni
+      ? dataLocale(new Date(oggi.getFullYear() - 1, oggi.getMonth(), 1))
+      : dataLocale(new Date(oggi.getFullYear(), oggi.getMonth(), 1));
+    return ascolta(query(collection(db, 'prenotazioni'), where('data', '>=', dal)), setPrenotazioni);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [datiAttivi, user?.uid, vedeArchivioPrenotazioni]);
 
-      if (user) {
-        // Solo le proprie notifiche: le regole Firestore non permettono di leggere quelle altrui.
-        // (Ordinamento lato client per non richiedere un indice composto.)
-        const snapNotifiche = await getDocs(query(collection(db, 'notifiche'), where('utenteId', '==', user.uid)));
-        const mieNotifiche = snapNotifiche.docs
-          .map(d => ({ id: d.id, ...(d.data() as any) }))
-          .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
-        setNotificheLista(mieNotifiche);
-      }
-    } catch (e) {
-      console.log('Errore caricamento dati:', e);
+  // Ruolo cambiato o account bloccato mentre l'app è aperta: vale subito, senza rientrare.
+  useEffect(() => {
+    const io = utentiLista.find((u) => u.id === user?.uid);
+    if (!io) return;
+    if (io.bloccato === true) {
+      handleLogout();
+      setBlockedMessage(t('accountBloccatoMessaggio', lang));
+      return;
+    }
+    if ((io.role || 'utente') !== userRole) setUserRole(io.role || 'utente');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [utentiLista, user?.uid]);
+
+  /** Prenotazioni di un mese ('AAAA-MM') o di un anno ('AAAA') intero, anche più vecchie di quelle in memoria. */
+  const leggiPrenotazioniPeriodo = async (periodo: string) => {
+    if (!/^\d{4}(-\d{2})?$/.test(periodo)) return [];
+    const snap = await getDocsFromServer(query(collection(db, 'prenotazioni'), where('data', '>=', periodo), where('data', '<', periodo + '~')));
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
+  };
+
+  /** Elimina molti documenti a gruppi: più veloce, e ogni gruppo riesce o fallisce per intero. */
+  const eliminaDocumenti = async (nomeCollezione: string, ids: string[]) => {
+    for (let i = 0; i < ids.length; i += 400) {
+      const gruppo = writeBatch(db);
+      ids.slice(i, i + 400).forEach((id) => gruppo.delete(doc(db, nomeCollezione, id)));
+      await gruppo.commit();
     }
   };
 
   useEffect(() => {
-    let primoControllo = true;
     const nonSottoscritto = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (primoControllo) {
-        primoControllo = false;
-        if (firebaseUser) {
-          try {
-            await signOut(auth);
-          } catch (e) {
-            console.warn('Errore durante la disconnessione della sessione salvata:', e);
-          }
-          return;
-        }
-      }
       if (!firebaseUser) {
         setUser(null);
         setInitializing(false);
@@ -2694,7 +1393,7 @@ export default function App() {
             return;
           }
           // Controllo scadenza profilo temporaneo
-          if (datiUtente.dataScadenza && new Date(datiUtente.dataScadenza) < new Date()) {
+          if (datiUtente.dataScadenza && String(datiUtente.dataScadenza).slice(0, 10) < dataLocale()) {
             await updateDoc(doc(db, 'users', firebaseUser.uid), { bloccato: true });
             await signOut(auth);
             setUser(null);
@@ -2723,6 +1422,7 @@ export default function App() {
           setNotifichePrefs(prefs);
 
           const bypassVerificaEmail = datiUtente.creatoDaGestore === true;
+          await aggiornaTokenVerifica(firebaseUser);
           setEmailNonVerificata(!firebaseUser.emailVerified && !bypassVerificaEmail);
 
           // Controllo profilo completo
@@ -2820,12 +1520,6 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (user && !emailNonVerificata && !profiloDaCompletare) {
-      caricaDatiGenerali();
-    }
-  }, [user, vistaAttiva, emailNonVerificata, profiloDaCompletare]);
-
-  useEffect(() => {
     if (!user || emailNonVerificata || profiloDaCompletare) return;
     (async () => {
       const token = await registraPushTokenDispositivo();
@@ -2908,7 +1602,7 @@ export default function App() {
         await deleteDoc(doc(db, 'notifiche', id));
         setNotificheLista((prev) => prev.filter((n) => n.id !== id));
       } catch (e) {
-        console.error('Errore eliminazione notifica:', e);
+        avvisaErrore('Errore eliminazione notifica', e, lang);
       }
     };
     if (Platform.OS === 'web') {
@@ -2924,7 +1618,7 @@ export default function App() {
     setShowDatePicker(Platform.OS === 'ios');
     if (selectedDate) {
       setDataPrenotazioneObj(selectedDate);
-      setDataPrenotazione(selectedDate.toISOString().split('T')[0]);
+      setDataPrenotazione(dataLocale(selectedDate));
     }
   };
 
@@ -2939,7 +1633,7 @@ export default function App() {
     setShowDatePickerFine(Platform.OS === 'ios');
     if (selectedDate) {
       setDataFineRipetizioneObj(selectedDate);
-      setDataFineRipetizione(selectedDate.toISOString().split('T')[0]);
+      setDataFineRipetizione(dataLocale(selectedDate));
     }
   };
 
@@ -2977,7 +1671,7 @@ export default function App() {
     setInsegnanteRiferimento('');
     setStudenteIPI(null);
     setPartecipanti(['']);
-    setDataPrenotazione(new Date().toISOString().split('T')[0]);
+    setDataPrenotazione(dataLocale());
     setDataPrenotazioneObj(new Date());
     setShowDatePicker(false);
     setRipeti(false);
@@ -2991,7 +1685,7 @@ export default function App() {
       p.utenteEmail === user.email &&
       p.data === data &&
       p.stato !== 'Rifiutata' &&
-      p.fasce.some(f => fasce.includes(f))
+      fasceSovrapposte(p.fasce, fasce)
     );
   };
 
@@ -3030,6 +1724,7 @@ export default function App() {
   // mostraConfirmRichiestaSpecialeAnticipo sopra — salta il blocco per anticipo insufficiente e
   // marca la prenotazione come richiesta speciale invece di procedere come prenotazione normale.
   const eseguiInvioPrenotazione = async (forzaRichiestaSpeciale) => {
+    if (invioPrenotazione) return;
     if (isAulaSospesa(aulaInPrenotazione)) {
       mostraAlert(t('attenzione', lang), t('prenotazioniSospeseMessaggio', lang));
       return;
@@ -3064,7 +1759,7 @@ export default function App() {
     }
 
     const dateDaPrenotare = ripeti
-      ? generaDateRipetizione(dataPrenotazioneObj, dataFineRipetizione)
+      ? generaDateRipetizione(dataPrenotazione, dataFineRipetizione)
       : [dataPrenotazione];
 
     const gruppoRipetizione = ripeti ? `${Date.now()}_${Math.random().toString(36).slice(2, 8)}` : null;
@@ -3078,23 +1773,13 @@ export default function App() {
 
     let conflittoPersonale = false;
     let saltate = 0;
+    let create = 0;
 
+    setInvioPrenotazione(true);
     try {
       for (const dataSingola of dateDaPrenotare) {
-        const occupataDaAltri = prenotazioni.some((p) =>
-          p.aulaId === aulaInPrenotazione.id &&
-          p.data === dataSingola &&
-          p.stato !== 'Rifiutata' &&
-          p.fasce.some(f => fasceSelezionate.includes(f))
-        );
-        if (occupataDaAltri) {
-          saltate++;
-          continue;
-        }
-
-        if (haConflittoUtente(dataSingola, fasceSelezionate)) conflittoPersonale = true;
-
-        await addDoc(collection(db, 'prenotazioni'), {
+        const conflittoMio = haConflittoUtente(dataSingola, fasceSelezionate);
+        const idCreata = await creaPrenotazioneAula(db, {
           aulaId: aulaInPrenotazione.id,
           aulaNome: aulaInPrenotazione.nome,
           sezione: sezioneSelezionata,
@@ -3111,11 +1796,26 @@ export default function App() {
           ...(gruppoRipetizione ? { gruppoRipetizione } : {}),
           ...(richiedeAutorizzazioneSpeciale ? { richiedeAutorizzazioneSpeciale: true, ...(motivoSpeciale ? { motivoSpeciale } : {}) } : {})
         });
+        if (!idCreata) {
+          saltate++;
+          continue;
+        }
+        create++;
+        if (conflittoMio) conflittoPersonale = true;
 
         await registraAttivita(
           TIPI_REGISTRO.CREAZIONE_PRENOTAZIONE,
           `Prenotazione per ${aulaInPrenotazione.nome} il ${dataSingola} fasce ${fasceSelezionate.join(', ')} da ${userName}`
         );
+      }
+
+      // Nessuna data libera: qualcuno ha prenotato prima. La finestra resta aperta per scegliere un altro orario.
+      if (create === 0) {
+        setFasceSelezionate([]);
+        mostraAlert(t('attenzione', lang), lang === 'ar'
+          ? 'تم حجز هذه القاعة للتو في هذا الوقت. اختر وقتًا آخر.'
+          : 'Quest\'aula è appena stata prenotata in questo orario. Scegli un altro orario.');
+        return;
       }
 
       // Notifica agli approvatori
@@ -3139,18 +1839,18 @@ export default function App() {
         const extra = { tipo: 'nuova_richiesta', aulaNome: aulaInPrenotazione.nome, data: dataPrenotazione };
 
         for (const approvatore of approvatori) {
+          // La prenotazione è già salvata: un avviso non partito non deve farla sembrare fallita.
           await inviaNotificaConPreferenza(
             approvatore.id,
             CATEGORIE_NOTIFICHE.NUOVA_PRENOTAZIONE,
             titolo,
             corpo,
             extra
-          );
+          ).catch((e) => console.warn('Avviso non inviato:', e));
         }
       }
 
       chiudiModalePrenotazione();
-      caricaDatiGenerali();
 
       if (ripeti) {
         const inviate = dateDaPrenotare.length - saltate;
@@ -3163,12 +1863,30 @@ export default function App() {
         mostraAlert('', t(autoApprova ? 'prenotazioneConfermataAuto' : 'richiestaInviata', lang));
       }
     } catch (e) {
-      console.error('Errore:', e);
+      avvisaErrore('Errore prenotazione', e, lang);
+    } finally {
+      setInvioPrenotazione(false);
     }
   };
 
   const cambiaStatoPrenotazione = async (id, nuovoStato, utenteEmail, aulaNome, data, fasce) => {
-    await updateDoc(doc(db, 'prenotazioni', id), { stato: nuovoStato });
+    try {
+      const aulaId = prenotazioni.find((p) => p.id === id)?.aulaId;
+      const esito = await decidiPrenotazione(db, { id, aulaId, data, fasce }, nuovoStato);
+      if (esito !== 'ok') {
+        const ar = lang === 'ar';
+        mostraAlert(t('attenzione', lang),
+          esito === 'conflitto'
+            ? (ar ? 'توجد حجز آخر موافق عليه لنفس القاعة في هذا الوقت. ارفض هذا الطلب أو احذف الحجز الآخر أولًا.' : 'Per quest\'aula c\'è già un\'altra prenotazione approvata in questo orario. Rifiuta questa richiesta oppure elimina prima l\'altra.')
+            : esito === 'gia_decisa'
+            ? (ar ? 'تم البت في هذا الطلب من قبل شخص آخر.' : 'Questa richiesta è già stata decisa da un\'altra persona.')
+            : (ar ? 'تم حذف هذا الطلب.' : 'Questa richiesta non esiste più.'));
+        return;
+      }
+    } catch (e) {
+      avvisaErrore('Errore decisione prenotazione', e, lang);
+      return;
+    }
     const dettagliOrario = fasce && fasce.length > 0 ? fasce.join(', ') : '';
     const approvata = nuovoStato === 'Approvata';
 
@@ -3193,19 +1911,17 @@ export default function App() {
         titolo,
         corpo,
         { tipo: approvata ? 'approvazione' : 'rifiuto', prenotazioneId: id, aulaNome, data, fasce: fasce || [] }
-      );
+      ).catch((e) => console.warn('Avviso non inviato:', e));
     }
-    caricaDatiGenerali();
   };
 
   const eliminaPrenotazione = async (id) => {
     const eseguiCancellazione = async () => {
       try {
         await deleteDoc(doc(db, 'prenotazioni', id));
-        await caricaDatiGenerali();
         mostraAlert('', t('cancellata', lang));
       } catch (e) {
-        console.error('Errore:', e);
+        avvisaErrore('Errore', e, lang);
       }
     };
     if (Platform.OS === 'web') {
@@ -3220,13 +1936,10 @@ export default function App() {
     if (daEliminare.length === 0) return;
     const eseguiCancellazione = async () => {
       try {
-        for (const p of daEliminare) {
-          await deleteDoc(doc(db, 'prenotazioni', p.id));
-        }
-        await caricaDatiGenerali();
+        await eliminaDocumenti('prenotazioni', daEliminare.map((p) => p.id));
         mostraAlert('', t('cancellata', lang));
       } catch (e) {
-        console.error('Errore:', e);
+        avvisaErrore('Errore', e, lang);
       }
     };
     const messaggioConferma = t('eliminareGruppoConferma', lang, daEliminare.length);
@@ -3290,9 +2003,8 @@ export default function App() {
       }
       setModalNuovaAula(false);
       setAulaInModifica(null);
-      caricaDatiGenerali();
     } catch (e) {
-      console.error('Errore:', e);
+      avvisaErrore('Errore', e, lang);
     }
   };
 
@@ -3305,7 +2017,6 @@ export default function App() {
         TIPI_REGISTRO.MODIFICA_AULA,
         `${sez.nome}: ${nascondi ? 'nascosta' : 'visibile'} ${campo === 'nascostaStudenti' ? 'agli studenti' : 'agli insegnanti'} nella Home`
       );
-      caricaDatiGenerali();
     } catch (e: any) {
       mostraAlert(t('errore', lang), e?.message || 'Errore');
     }
@@ -3318,9 +2029,8 @@ export default function App() {
         TIPI_REGISTRO.MODIFICA_AULA,
         `Prenotazioni ${sospendi ? 'sospese' : 'riattivate'}: ${nome}`
       );
-      caricaDatiGenerali();
     } catch (e) {
-      console.error('Errore sospensione prenotazioni:', e);
+      avvisaErrore('Errore sospensione prenotazioni', e, lang);
     }
   };
 
@@ -3330,7 +2040,7 @@ export default function App() {
       await salvaAulaStudioPrenotazioniAttive(db, 'ipi', !sospendi);
       await registraAttivita(TIPI_REGISTRO.MODIFICA_AULA, `Prenotazioni Aula Studio ${sospendi ? 'sospese' : 'riattivate'}`);
     } catch (e) {
-      console.error('Errore sospensione Aula Studio:', e);
+      avvisaErrore('Errore sospensione Aula Studio', e, lang);
     }
   };
 
@@ -3344,7 +2054,6 @@ export default function App() {
           `Aula ${aula.nome} eliminata`
         );
       }
-      caricaDatiGenerali();
     };
     if (Platform.OS === 'web') {
       if (window.confirm(t('eliminareAulaConferma', lang))) await esegui();
@@ -3379,7 +2088,7 @@ export default function App() {
         await updateDoc(doc(db, 'aule', nuovaSottoLista[i].id), { ordine: i });
       }
     } catch (e) {
-      console.error('Errore aggiornamento ordine aule:', e);
+      avvisaErrore('Errore aggiornamento ordine aule', e, lang);
     }
   };
 
@@ -3407,7 +2116,7 @@ export default function App() {
     setShowDatePickerBloccoInizio(Platform.OS === 'ios');
     if (selectedDate) {
       setDataInizioBloccoObj(selectedDate);
-      setDataInizioBlocco(selectedDate.toISOString().split('T')[0]);
+      setDataInizioBlocco(dataLocale(selectedDate));
     }
   };
   const onChangeDateBloccoInizioWeb = (e) => {
@@ -3420,7 +2129,7 @@ export default function App() {
     setShowDatePickerBloccoFine(Platform.OS === 'ios');
     if (selectedDate) {
       setDataFineBloccoObj(selectedDate);
-      setDataFineBlocco(selectedDate.toISOString().split('T')[0]);
+      setDataFineBlocco(dataLocale(selectedDate));
     }
   };
   const onChangeDateBloccoFineWeb = (e) => {
@@ -3444,17 +2153,8 @@ export default function App() {
       return;
     }
 
-    const giorni: string[] = [];
-    let corrente = new Date(dataInizioBloccoObj);
-    const fine = new Date(dataFineBlocco + 'T00:00:00');
-    let sicurezza = 0;
-    while (corrente <= fine && sicurezza < 731) {
-      giorni.push(corrente.toISOString().split('T')[0]);
-      corrente = new Date(corrente);
-      corrente.setDate(corrente.getDate() + 1);
-      sicurezza++;
-    }
-    if (sicurezza >= 731) {
+    const giorni = elencoGiorni(dataInizioBlocco, dataFineBlocco, 1, 731);
+    if (giorni.length >= 731) {
       mostraAlert(t('attenzione', lang), t('troppiGiorniBlocco', lang));
       return;
     }
@@ -3462,8 +2162,10 @@ export default function App() {
     const gruppoBlocco = `blocco_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
     try {
-      for (const dataGiorno of giorni) {
-        await addDoc(collection(db, 'prenotazioni'), {
+      let gruppo = writeBatch(db);
+      for (let i = 0; i < giorni.length; i++) {
+        const dataGiorno = giorni[i];
+        gruppo.set(doc(collection(db, 'prenotazioni')), {
           aulaId: aulaDaBloccare.id,
           aulaNome: aulaDaBloccare.nome,
           sezione: aulaDaBloccare.sezione,
@@ -3478,12 +2180,16 @@ export default function App() {
           bloccoGestore: true,
           gruppoRipetizione: gruppoBlocco
         });
+        if ((i + 1) % 400 === 0) {
+          await gruppo.commit();
+          gruppo = writeBatch(db);
+        }
       }
+      await gruppo.commit();
       chiudiBloccaAula();
-      caricaDatiGenerali();
       mostraAlert('', t('bloccoCreato', lang, giorni.length));
     } catch (e) {
-      console.error('Errore blocco aula:', e);
+      avvisaErrore('Errore blocco aula', e, lang);
     }
   };
 
@@ -3497,7 +2203,6 @@ export default function App() {
     setNuovaSezioneNome('');
     setNuovaSezioneNomeAr('');
     setModalNuovaSezione(false);
-    caricaDatiGenerali();
   };
 
   const chiudiModaleNuovaSezione = () => {
@@ -3522,9 +2227,8 @@ export default function App() {
       });
       setModalModificaSezione(false);
       setSezioneInModifica(null);
-      caricaDatiGenerali();
     } catch (e) {
-      console.error('Errore modifica sezione:', e);
+      avvisaErrore('Errore modifica sezione', e, lang);
     }
   };
 
@@ -3533,7 +2237,6 @@ export default function App() {
     if (sezioniLista.find((x) => x.id === id)?.chiave) return;
     const esegui = async () => {
       await deleteDoc(doc(db, 'sezioni', id));
-      caricaDatiGenerali();
     };
     if (Platform.OS === 'web') {
       if (window.confirm(t('eliminareSezioneConferma', lang))) await esegui();
@@ -3558,12 +2261,19 @@ export default function App() {
         await updateDoc(doc(db, 'sezioni', nuovaLista[i].id), { ordine: i });
       }
     } catch (e) {
-      console.error('Errore aggiornamento ordine sezioni:', e);
+      avvisaErrore('Errore aggiornamento ordine sezioni', e, lang);
     }
   };
 
   const impostaRuoloUtente = async (uid, nuovoRuolo) => {
     const utenteTarget = utentiLista.find((u) => u.id === uid);
+    if (userRole !== 'gestore' && (nuovoRuolo === 'gestore' || utenteTarget?.role === 'gestore' || uid === user?.uid)) {
+      mostraAlert(t('attenzione', lang), lang === 'ar'
+        ? 'فقط المدير يمكنه تعيين مدير أو تغيير دور مدير، ولا يمكنك تغيير دورك بنفسك.'
+        : 'Solo il Direttore può nominare o cambiare un Direttore, e nessuno può cambiare il proprio ruolo.');
+      setUtenteRuoloModalTarget(null);
+      return;
+    }
     if (utenteTarget && utenteTarget.role === 'gestore' && nuovoRuolo !== 'gestore') {
       const altriGestori = utentiLista.filter((u) => u.role === 'gestore' && u.id !== uid);
       if (altriGestori.length === 0) {
@@ -3575,7 +2285,12 @@ export default function App() {
     // Il Ruolo è l'unica fonte di verità: se diventa 'studente', la sezione profilo
     // (anno scolastico/classe) si attiva automaticamente in base a questo campo.
     const aggiornamentoRuolo = { role: nuovoRuolo };
-    await updateDoc(doc(db, 'users', uid), aggiornamentoRuolo);
+    try {
+      await updateDoc(doc(db, 'users', uid), aggiornamentoRuolo);
+    } catch (e) {
+      avvisaErrore('Errore cambio ruolo', e, lang);
+      return;
+    }
     const vecchioRuolo = utenteTarget?.role || 'utente';
     await registraAttivita(
       TIPI_REGISTRO.MODIFICA_RUOLO_UTENTE,
@@ -3585,7 +2300,6 @@ export default function App() {
     // Se il ruolo modificato è quello dell'utente aperto nella Modale Modifica Profilo,
     // aggiorna anche quello stato così il campo Ruolo riflette subito il nuovo valore.
     setUtenteProfiloModifica(prev => (prev && prev.id === uid ? { ...prev, role: nuovoRuolo } : prev));
-    caricaDatiGenerali();
   };
 
   const generaPasswordCasuale = () => {
@@ -3660,7 +2374,6 @@ export default function App() {
       setIsTemporaneo(false);
       setDataScadenzaUtente('');
       setModalAggiungiUtente(false);
-      caricaDatiGenerali();
       mostraAlert('', t('accountCreatoConSuccesso', lang));
     } catch (e) {
       console.error('Errore creazione account da Gestore:', e);
@@ -3701,7 +2414,6 @@ export default function App() {
           TIPI_REGISTRO.ELIMINAZIONE_UTENTE,
           `Utente ${u.nome} eliminato definitivamente (account + lista)`
         );
-        caricaDatiGenerali();
         mostraAlert('', t('utenteRimossoDallaLista', lang));
       } catch (e) {
         mostraAlert(t('errore', lang), e.message);
@@ -3723,7 +2435,6 @@ export default function App() {
       `Dominio ${nuovoDominio.trim().toLowerCase()} aggiunto`
     );
     setNuovoDominio('');
-    caricaDatiGenerali();
   };
 
   const rimuoviDominio = async (id) => {
@@ -3735,7 +2446,6 @@ export default function App() {
         `Dominio ${dominio.domain} rimosso`
       );
     }
-    caricaDatiGenerali();
   };
 
   const aggiungiClasse = async () => {
@@ -3753,7 +2463,6 @@ export default function App() {
     setNuovaClasseCapienza('');
     setNuovaClasseAnno('');
     setMostraFormAggiungiClasse(false);
-    caricaDatiGenerali();
   };
 
   const avviaModificaClasse = (classeItem) => {
@@ -3781,7 +2490,6 @@ export default function App() {
       if (classeItem) {
         await registraAttivita(TIPI_REGISTRO.ELIMINAZIONE_CLASSE, `Classe ${classeItem.nome} eliminata`);
       }
-      caricaDatiGenerali();
     };
     if (Platform.OS === 'web') {
       if (window.confirm(t('confermaEliminazioneClasse', lang))) esegui();
@@ -3799,7 +2507,6 @@ export default function App() {
         await updateDoc(doc(db, 'classi', c.id), { tipo: tipoScelto });
       }
       await registraAttivita(TIPI_REGISTRO.MODIFICA_CLASSE, `${classiDaClassificare.length} classi classificate come ${tipoScelto === 'ipi' ? 'IPI' : 'Medie'}`);
-      caricaDatiGenerali();
     };
     const messaggioConferma = t('confermaClassificaClassiBulk', lang, classiDaClassificare.length, tipoScelto === 'ipi' ? 'IPI' : 'Medie');
     if (Platform.OS === 'web') {
@@ -3812,16 +2519,8 @@ export default function App() {
    const eseguiResetPrenotazioni = async () => {
     const effettuaReset = async () => {
       try {
-        let prenotazioniDaEliminare: any[] = [];
-        if (resetModalita === 'mensile') {
-          prenotazioniDaEliminare = prenotazioni.filter((p) => p.data && p.data.startsWith(resetMeseSelezionato));
-        } else {
-          prenotazioniDaEliminare = prenotazioni.filter((p) => p.data && p.data.startsWith(resetAnnoSelezionato));
-        }
-        for (const p of prenotazioniDaEliminare) {
-          await deleteDoc(doc(db, 'prenotazioni', p.id));
-        }
-        await caricaDatiGenerali();
+        const daEliminare = await leggiPrenotazioniPeriodo(resetModalita === 'mensile' ? resetMeseSelezionato : resetAnnoSelezionato);
+        await eliminaDocumenti('prenotazioni', daEliminare.map((p) => p.id));
         mostraAlert('', t('resetCompletato', lang));
       } catch (e) {
         console.error('Errore durante il reset:', e);
@@ -3846,6 +2545,7 @@ export default function App() {
         const utentiTarget = utentiLista.filter((u) => {
           if (!u.createdAt) return false;
           if (u.email === user.email) return false;
+          if (u.role === 'gestore' && userRole !== 'gestore') return false; // solo il Direttore blocca un Direttore
           return bloccaModalita === 'mensile'
             ? u.createdAt.startsWith(bloccaMeseSelezionato)
             : u.createdAt.startsWith(bloccaAnnoSelezionato);
@@ -3853,7 +2553,6 @@ export default function App() {
         for (const u of utentiTarget) {
           await updateDoc(doc(db, 'users', u.id), { bloccato: vuoleBloccare });
         }
-        await caricaDatiGenerali();
         mostraAlert('', vuoleBloccare ? t('bloccoUtentiCompletato', lang, utentiTarget.length) : t('sbloccoUtentiCompletato', lang, utentiTarget.length));
       } catch (e) {
         console.error('Errore durante il blocco/sblocco utenti:', e);
@@ -3877,7 +2576,6 @@ export default function App() {
     const effettua = async () => {
       try {
         await updateDoc(doc(db, 'users', utenteTarget.id), { bloccato: vuoleBloccare });
-        await caricaDatiGenerali();
         mostraAlert('', vuoleBloccare
           ? t('bloccoSingoloCompletato', lang, utenteTarget.nome || utenteTarget.email)
           : t('sbloccoSingoloCompletato', lang, utenteTarget.nome || utenteTarget.email));
@@ -3923,7 +2621,7 @@ export default function App() {
         utenteNome: userName,
         utenteEmail: user.email,
         stato: 'Da risolvere',
-        data: oraSegnalazione.split('T')[0],
+        data: dataLocale(),
         tsSegnalazione: oraSegnalazione,
         tsPresaInCarico: null,
         tsRisoluzione: null,
@@ -3963,10 +2661,9 @@ export default function App() {
       setAulaManutenzioneSelezionata(null);
       setTipoGuastoSelezionato(null);
       setDescrizioneGuasto('');
-      caricaDatiGenerali();
       mostraAlert('', t('segnalazioneInviata', lang));
     } catch (e) {
-      console.error('Errore:', e);
+      avvisaErrore('Errore', e, lang);
     }
   };
 
@@ -4038,14 +2735,12 @@ export default function App() {
       }
     }
 
-    caricaDatiGenerali();
   };
 
   const eliminaManutenzione = async (id) => {
     const esegui = async () => {
       await deleteDoc(doc(db, 'manutenzione', id));
       setSegnalazioneDettaglio((prev) => (prev && prev.id === id) ? null : prev);
-      caricaDatiGenerali();
     };
     if (Platform.OS === 'web') {
       if (window.confirm(t('sicuroDiCancellare', lang))) await esegui();
@@ -4061,9 +2756,8 @@ export default function App() {
       await updateDoc(doc(db, 'manutenzione', id), { diario: arrayUnion(voce) });
       setNuovaVoceDiario('');
       setSegnalazioneDettaglio((prev) => (prev && prev.id === id) ? { ...prev, diario: [...(prev.diario || []), voce] } : prev);
-      caricaDatiGenerali();
     } catch (e) {
-      console.error('Errore diario:', e);
+      avvisaErrore('Errore diario', e, lang);
     }
   };
 
@@ -4081,12 +2775,9 @@ export default function App() {
 
     const effettuaEliminazione = async () => {
       try {
-        for (const s of daEliminare) {
-          await deleteDoc(doc(db, 'manutenzione', s.id));
-        }
+        await eliminaDocumenti('manutenzione', daEliminare.map((s) => s.id));
         setSegnalazioneDettaglio((prev) => (prev && daEliminare.some((s) => s.id === prev.id)) ? null : prev);
         setArchivioManutenzioneIncludiNonRisolte(false);
-        await caricaDatiGenerali();
         mostraAlert('', t('archivioManutenzioneEliminato', lang, daEliminare.length));
       } catch (e) {
         console.error('Errore eliminazione archivio manutenzione:', e);
@@ -4146,15 +2837,13 @@ export default function App() {
 
   const esportaPrenotazioniExcel = async () => {
     const chiave = resetModalita === 'mensile' ? resetMeseSelezionato : resetAnnoSelezionato;
-    const daEsportare = prenotazioni.filter((p) => p.data && p.data.startsWith(chiave));
-
-    if (daEsportare.length === 0) {
-      mostraAlert('', t('nessunDatoDaEsportare', lang));
-      return;
-    }
-
     setEsportazioneInCorso(true);
     try {
+      const daEsportare = await leggiPrenotazioniPeriodo(chiave);
+      if (daEsportare.length === 0) {
+        mostraAlert('', t('nessunDatoDaEsportare', lang));
+        return;
+      }
       const righe = daEsportare
         .slice()
         .sort((a, b) => (a.data || '').localeCompare(b.data || ''))
@@ -4283,7 +2972,6 @@ export default function App() {
       };
       await updateDoc(doc(db, 'users', utenteProfiloModifica.id), aggiornamenti);
       setUtenteProfiloModifica(null);
-      caricaDatiGenerali();
       mostraAlert('', t('profiloAggiornato', lang) || 'Profilo aggiornato con successo.');
     } catch (e) {
       console.error('Errore salvataggio profilo:', e);
@@ -4356,7 +3044,6 @@ export default function App() {
       );
 
       setUtentePermessiTarget(null);
-      caricaDatiGenerali();
       mostraAlert('', lang === 'ar' ? 'تم تحديث الصلاحيات بنجاح.' : 'Permessi aggiornati con successo.');
     } catch (e) {
       console.error('Errore salvataggio permessi:', e);
@@ -4375,7 +3062,7 @@ export default function App() {
   maxCalendarDate.setMonth(maxCalendarDate.getMonth() + MESI_MASSIMI_PRENOTAZIONE);
   const maxCalendarDateRipetizione = new Date();
   maxCalendarDateRipetizione.setMonth(maxCalendarDateRipetizione.getMonth() + MESI_MASSIMI_RIPETIZIONE);
-  const limiteNormaleStr = maxCalendarDate.toISOString().split('T')[0];
+  const limiteNormaleStr = dataLocale(maxCalendarDate);
 
   const isGestore = userRole === 'gestore';
   const isManutentore = userRole === 'manutentore';
@@ -4514,7 +3201,7 @@ export default function App() {
     });
   }, [utentiLista, filtriProfili, canVedereProfili]);
 
-  const oggiStr = new Date().toISOString().split('T')[0];
+  const oggiStr = dataLocale();
 
   const AccessoNegato = () => (
     <View style={styles.bodyContent}>
@@ -4803,7 +3490,7 @@ export default function App() {
                   <input
                     type="date"
                     value={dataNascitaScelta}
-                    max={new Date().toISOString().split('T')[0]}
+                    max={dataLocale()}
                     onChange={(e) => { setDataNascitaScelta(e.target.value); }}
                     style={webDateInputStyle}
                   />
@@ -5346,7 +4033,7 @@ export default function App() {
               scriviECondividiExcel={scriviECondividiExcel}
               classiLista={classiLista}
               profiloAulaStudio={profiloAulaStudio}
-              onProfiloAulaStudioSalvato={caricaDatiGenerali}
+              onProfiloAulaStudioSalvato={() => {}}
               gestoriAulaStudio={gestoriAulaStudio}
               richiestaTurnoDaAprireId={richiestaTurnoDaAprireId}
               onRichiestaTurnoAperta={() => setRichiestaTurnoDaAprireId(null)}
@@ -5369,7 +4056,7 @@ export default function App() {
               scriviECondividiExcel={scriviECondividiExcel}
               classiLista={classiLista}
               profiloAulaStudio={profiloAulaStudio}
-              onProfiloAulaStudioSalvato={caricaDatiGenerali}
+              onProfiloAulaStudioSalvato={() => {}}
               gestoriAulaStudio={gestoriAulaStudio}
             />
           ) : userRole === 'insegnante' ? (
@@ -5389,7 +4076,7 @@ export default function App() {
               scriviECondividiExcel={scriviECondividiExcel}
               classiLista={classiLista}
               profiloAulaStudio={profiloAulaStudio}
-              onProfiloAulaStudioSalvato={caricaDatiGenerali}
+              onProfiloAulaStudioSalvato={() => {}}
               gestoriAulaStudio={gestoriAulaStudio}
               richiestaTurnoDaAprireId={richiestaTurnoDaAprireId}
               onRichiestaTurnoAperta={() => setRichiestaTurnoDaAprireId(null)}
@@ -6420,7 +5107,7 @@ export default function App() {
                   classiLista={classiLista}
                   aule={aule}
                   sezioniLista={sezioniLista}
-                  onRicaricaDatiGenerali={caricaDatiGenerali}
+                  onRicaricaDatiGenerali={() => {}}
                   onChiudi={() => setImpostazioniVista('menu')}
                 />
               )}
@@ -6443,7 +5130,7 @@ export default function App() {
                   scriviECondividiExcel={scriviECondividiExcel}
                   classiLista={classiLista}
                   profiloAulaStudio={profiloAulaStudio}
-                  onProfiloAulaStudioSalvato={caricaDatiGenerali}
+                  onProfiloAulaStudioSalvato={() => {}}
                   gestoriAulaStudio={gestoriAulaStudio}
                 />
               )}
@@ -7680,7 +6367,7 @@ export default function App() {
                             <TouchableOpacity style={[styles.dropdownOption, filtriProfili.ruolo === 'tutti' && styles.dropdownOptionActive]} onPress={() => { setFiltriProfili(prev => ({ ...prev, ruolo: 'tutti' })); setFiltroRuoloProfiliDropdownAperto(false); }}>
                               <Text style={[styles.dropdownOptionText, filtriProfili.ruolo === 'tutti' && styles.dropdownOptionTextActive]}>{t('tutte', lang)}</Text>
                             </TouchableOpacity>
-                            {RUOLI_TUTTI.map(r => {
+                            {RUOLI_TUTTI.filter((r) => r !== 'gestore' || userRole === 'gestore').map(r => {
                               const attivo = filtriProfili.ruolo === r;
                               return (
                                 <TouchableOpacity key={r} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setFiltriProfili(prev => ({ ...prev, ruolo: r })); setFiltroRuoloProfiliDropdownAperto(false); }}>
@@ -7854,8 +6541,8 @@ export default function App() {
                 <input
                   type="date"
                   value={dataPrenotazione}
-                  min={new Date().toISOString().split('T')[0]}
-                  max={maxCalendarDate.toISOString().split('T')[0]}
+                  min={dataLocale()}
+                  max={dataLocale(maxCalendarDate)}
                   onChange={onChangeDateWeb}
                   style={webDateInputStyle}
                 />
@@ -7892,7 +6579,7 @@ export default function App() {
                       type="date"
                       value={dataFineRipetizione}
                       min={dataPrenotazione}
-                      max={maxCalendarDateRipetizione.toISOString().split('T')[0]}
+                      max={dataLocale(maxCalendarDateRipetizione)}
                       onChange={onChangeDateFineWeb}
                       style={webDateInputStyle}
                     />
@@ -7915,7 +6602,7 @@ export default function App() {
                   )}
                   {Boolean(dataFineRipetizione) && dataFineRipetizione > dataPrenotazione && (
                     <Text style={styles.ripetizioneRiepilogo}>
-                      {t('ripetizioneRiepilogo', lang, generaDateRipetizione(dataPrenotazioneObj, dataFineRipetizione).length, nomeGiornoSettimana(dataPrenotazione, lang))}
+                      {t('ripetizioneRiepilogo', lang, generaDateRipetizione(dataPrenotazione, dataFineRipetizione).length, nomeGiornoSettimana(dataPrenotazione, lang))}
                     </Text>
                   )}
                   {Boolean(dataFineRipetizione) && dataFineRipetizione > limiteNormaleStr && (
@@ -7929,7 +6616,7 @@ export default function App() {
               <Text style={styles.label}>{t('fasceOrarie', lang)}</Text>
               <View style={styles.fasceGrid}>
                 {FASCE_ORARIE.map(fascia => {
-                  const occupata = prenotazioni.some((p) => p.aulaId === aulaInPrenotazione?.id && p.data === dataPrenotazione && p.stato !== 'Rifiutata' && p.fasce.includes(fascia));
+                  const occupata = prenotazioni.some((p) => p.aulaId === aulaInPrenotazione?.id && p.data === dataPrenotazione && p.stato !== 'Rifiutata' && fasceSovrapposte(p.fasce, [fascia]));
                   const orarioFineFascia = fascia.split('-')[1];
                   const oraAttualeStr = new Date().toTimeString().slice(0, 5);
                   const passata = !occupata && dataPrenotazione === oggiStr && orarioFineFascia <= oraAttualeStr;
@@ -8241,7 +6928,7 @@ export default function App() {
                           onChange={(event, selectedDate) => {
                             setShowDatePickerScadenza(Platform.OS === 'ios');
                             if (selectedDate) {
-                              setDataScadenzaUtente(selectedDate.toISOString().split('T')[0]);
+                              setDataScadenzaUtente(dataLocale(selectedDate));
                             }
                           }}
                         />
@@ -8310,7 +6997,7 @@ export default function App() {
           <View style={[styles.dropdownOptionsList, { maxHeight: '75%' }]}>
             <Text style={[styles.label, { textAlign: 'center', marginBottom: 8 }]}>{t('scegliRuolo', lang)}</Text>
             <ScrollView>
-              {RUOLI_TUTTI.map((ruolo) => {
+              {RUOLI_TUTTI.filter((r) => r !== 'gestore' || userRole === 'gestore').map((ruolo) => {
                 const attivo = utenteRuoloModalTarget?.role === ruolo;
                 return (
                   <TouchableOpacity key={ruolo} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => utenteRuoloModalTarget && impostaRuoloUtente(utenteRuoloModalTarget.id, ruolo)}>
@@ -8329,7 +7016,7 @@ export default function App() {
           <View style={[styles.dropdownOptionsList, { maxHeight: '75%' }]}>
             <Text style={[styles.label, { textAlign: 'center', marginBottom: 8 }]}>{t('scegliRuolo', lang)}</Text>
             <ScrollView>
-              {RUOLI_TUTTI.map((ruolo) => {
+              {RUOLI_TUTTI.filter((r) => r !== 'gestore' || userRole === 'gestore').map((ruolo) => {
                 const attivo = nuovoUtenteRuolo === ruolo;
                 return (
                   <TouchableOpacity key={ruolo} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setNuovoUtenteRuolo(ruolo); setModalScegliRuoloNuovoUtente(false); }}>
@@ -8477,7 +7164,7 @@ export default function App() {
                       onChange={(event, selectedDate) => {
                         setShowDatePickerProfiloNascita(Platform.OS === 'ios');
                         if (selectedDate) {
-                          setProfiloModificaDati(prev => ({ ...prev, dataNascita: selectedDate.toISOString().split('T')[0] }));
+                          setProfiloModificaDati(prev => ({ ...prev, dataNascita: dataLocale(selectedDate) }));
                         }
                       }}
                     />
@@ -8512,7 +7199,7 @@ export default function App() {
                       onChange={(event, selectedDate) => {
                         setShowDatePickerProfiloScadenza(Platform.OS === 'ios');
                         if (selectedDate) {
-                          setProfiloModificaDati(prev => ({ ...prev, dataScadenza: selectedDate.toISOString().split('T')[0] }));
+                          setProfiloModificaDati(prev => ({ ...prev, dataScadenza: dataLocale(selectedDate) }));
                         }
                       }}
                     />
@@ -8563,7 +7250,7 @@ export default function App() {
                 <View style={[styles.dropdownOptionsList, { maxHeight: '75%' }]}>
                   <Text style={[styles.label, { textAlign: 'center', marginBottom: 8 }]}>{t('scegliRuolo', lang)}</Text>
                   <ScrollView>
-                    {RUOLI_TUTTI.map((ruolo) => {
+                    {RUOLI_TUTTI.filter((r) => r !== 'gestore' || userRole === 'gestore').map((ruolo) => {
                       const attivo = utenteProfiloModifica.role === ruolo;
                       return (
                         <TouchableOpacity
@@ -8705,1680 +7392,3 @@ export default function App() {
     </SafeAreaView>
   );
 }
-
-// ================================================================
-// PARTE 5 – STILI DINAMICI E FUNZIONI DI SUPPORTO
-// ================================================================
-
-// --- Funzione per l'ombra (soft shadow) ---
-const softShadow = (colors: any, opacity = 0.08, radius = 8, y = 2) => ({
-  shadowColor: colors.shadow,
-  shadowOffset: { width: 0, height: y },
-  shadowOpacity: opacity,
-  shadowRadius: radius,
-  elevation: Math.max(1, Math.round(radius / 3))
-});
-
-// --- Funzione per il date picker della data di nascita (profilo) ---
-// (questa funzione era già usata nella UI ma non ancora definita)
-// --- Stili dinamici (tutti i fogli di stile dell'app) ---
-const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.bg,
-    paddingTop: ANDROID_STATUSBAR_HEIGHT,
-    ...(Platform.OS === 'web' ? ({ height: '100dvh', maxHeight: '100dvh', overflow: 'hidden' } as any) : {}),
-  },
-
-
-  // ---- Schermata di autenticazione ----
-  authBox: { flex: 1, width: '100%' },
-  contentWatermark: {
-    position: 'absolute',
-    opacity: colors.watermarkOpacity,
-  },
-  authBackground: { flex: 1, width: '100%' },
-  authWatermarkWrap: {
-    // MODIFICATO: era centrato a schermo intero (alignItems/justifyContent:
-    // 'center'), il che lo faceva finire esattamente dietro ai campi
-    // Email/Password (anch'essi centrati nella metà inferiore dello
-    // schermo), dando l'impressione che il logo fosse "incollato" alle
-    // caselle di accesso. Ora è ancorato in alto, nell'area del titolo, ben
-    // sopra al modulo di login.
-    ...StyleSheet.absoluteFill,
-    backgroundColor: colors.bg,
-    alignItems: 'center',
-    justifyContent: 'flex-start',
-    paddingTop: '12%',
-  },
-  authWatermarkFixed: {
-    width: 220,
-    height: 220,
-    opacity: colors.watermarkOpacity,
-  },
-  authOverlay: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(10,14,22,0.60)',
-  },
-  authTopBar: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 8,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-  },
-  authCenter: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-    paddingTop: Platform.OS === 'web' ? 56 : 16,
-    paddingBottom: Platform.OS === 'android' ? 40 : 90,
-    maxWidth: 400,
-    alignSelf: 'center',
-    width: '100%',
-  },
-  forgotPasswordText: {
-    color: colors.primary,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-
-  // ---- Campi di input ----
-  input: {
-    backgroundColor: colors.surface,
-    color: colors.textMain,
-    padding: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: 12,
-    fontSize: Platform.OS === 'web' ? 15 : 15,
-  },
-  passwordFieldRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  passwordInput: {
-    flex: 1,
-    marginBottom: 12,
-    [isRTL ? 'paddingLeft' : 'paddingRight']: 44,
-  },
-  passwordToggleBtn: {
-    position: 'absolute',
-    [isRTL ? 'left' : 'right']: 12,
-    top: 0,
-    bottom: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  passwordToggleIcon: { fontSize: 18 },
-
-  // ---- Pulsanti ----
-  primaryButton: {
-    backgroundColor: colors.primary,
-    padding: 15,
-    borderRadius: 12,
-    alignItems: 'center',
-    ...softShadow(colors, 0.18, 6, 3),
-  },
-  buttonText: {
-    color: colors.primaryText,
-    fontWeight: '700',
-    fontSize: Platform.OS === 'web' ? 16 : 16,
-  },
-  switchAuthText: {
-    color: colors.textMuted,
-    textAlign: 'center',
-    marginTop: 16,
-  },
-  primaryButtonSmall: {
-    backgroundColor: colors.primary,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 10,
-  },
-  buttonTextSmall: {
-    color: colors.primaryText,
-    fontWeight: '700',
-    fontSize: 14,
-  },
-
-  // ---- Header ----
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 16,
-    paddingTop: 14,
-    paddingVertical: Platform.OS === 'web' ? 20 : 14,
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderColor: colors.border,
-    ...softShadow(colors, 0.05, 6, 2),
-  },
-  headerSideGroup: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  headerCenterGroup: {
-    alignItems: 'center',
-    flexShrink: 0,
-  },
-  headerIconsRow: Platform.OS === 'web'
-    ? { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }
-    : { flexDirection: 'row', alignItems: 'center', gap: 8, rowGap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 1 },
-  headerIconsRowLTR: {},
-  headerIconsRowRTL: {},
-  headerTitleCentered: {
-    color: colors.textMain,
-    fontSize: Platform.OS === 'web' ? 15 : 13,
-    fontWeight: '700',
-    fontFamily: FONT_FAMILY,
-    lineHeight: Platform.OS === 'web' ? 18 : 16,
-  },
-  headerSubtitleCentered: {
-    color: colors.textMuted,
-    fontSize: Platform.OS === 'web' ? 15 : 12,
-    fontFamily: FONT_FAMILY,
-    lineHeight: Platform.OS === 'web' ? 19 : 15,
-    marginTop: 6,
-  },
-  roleGold: {
-    color: colors.primary,
-    fontWeight: '700',
-    fontFamily: FONT_FAMILY,
-  },
-  logoutBtn: {
-    backgroundColor: colors.border,
-    paddingHorizontal: 18,
-    paddingVertical: 11,
-    borderRadius: 12,
-  },
-  logoutText: {
-    color: colors.textMain,
-    fontSize: 16,
-  },
-  langBtnHeader: {
-    backgroundColor: colors.border,
-    paddingHorizontal: 15,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.moveBtn,
-  },
-  notificaBadge: {
-    position: 'absolute',
-    top: -4,
-    right: -4,
-    backgroundColor: colors.danger,
-    borderRadius: 11,
-    minWidth: 20,
-    height: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  notificaBadgeText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 11,
-  },
-  langTextHeader: {
-    color: colors.primary,
-    fontSize: 17,
-    fontWeight: '700',
-  },
-
-  // ---- Navigazione ----
-  navBar: {
-    flexDirection: 'row',
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 12,
-    flexWrap: 'wrap',
-  },
-  navItem: {
-    color: colors.textSub,
-    fontWeight: '500',
-    paddingVertical: 13,
-    paddingHorizontal: 12,
-    fontSize: 15,
-  },
-  navActive: {
-    color: colors.primary,
-    fontWeight: '700',
-    borderBottomWidth: 2,
-    borderColor: colors.primary,
-  },
-
-  // ---- Bottom tab (Android) ----
-  bottomTabBar: {
-    flexDirection: 'row',
-    backgroundColor: colors.surface,
-    borderTopWidth: 1,
-    borderColor: colors.border,
-    paddingTop: 8,
-    paddingBottom: 14,
-    ...softShadow(colors, 0.08, 8, -2),
-  },
-  bottomTabItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-    paddingVertical: 4,
-  },
-  bottomTabIcon: { fontSize: 20, opacity: 0.55 },
-  bottomTabIconActive: { opacity: 1 },
-  bottomTabLabel: {
-    color: colors.textMuted,
-    fontSize: 11,
-    fontWeight: '500',
-    fontFamily: FONT_FAMILY,
-  },
-  bottomTabLabelActive: {
-    color: colors.primary,
-    fontWeight: '700',
-  },
-
-  // ---- Card e layout ----
-  cardGrid: { gap: 8, marginBottom: 18 },
-  cleanCardRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flexWrap: 'wrap',
-  },
-  cleanCard: {
-    flex: 1,
-    backgroundColor: colors.surface,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...softShadow(colors),
-  },
-  cleanCardText: {
-    color: colors.textMain,
-    fontSize: 18,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  bodyContent: {
-    padding: 16,
-    paddingBottom: 48,
-    maxWidth: 820,
-    width: '100%',
-    alignSelf: 'center',
-  },
-  sectionTitleRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  // Solo WEB: centra sulla pagina il blocco Manutenzione (titolo+bottone, filtro stato, tabella)
-  // facendolo restringere alla larghezza naturale della tabella, cosi' filtro e bottone
-  // risultano allineati con i bordi della tabella invece di occupare tutta la larghezza.
-  manutenzioneWebOuter: {
-    width: '100%',
-    alignItems: 'center',
-  },
-  sectionHeaderTitle: {
-    color: colors.textMain,
-    fontSize: 19,
-    fontWeight: '700',
-  },
-  aulaCard: {
-    backgroundColor: colors.surface,
-    padding: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: 8,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-    ...softShadow(colors, 0.05, 6, 2),
-  },
-  aulaTitle: {
-    color: colors.textMain,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  aulaDesc: {
-    color: colors.textMuted,
-    fontSize: 12,
-    marginTop: 2,
-  },
-
-  // ---- Impostazioni ----
-  settingsCard: {
-    backgroundColor: colors.surface,
-    padding: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: 16,
-    maxWidth: 720,
-    width: '100%',
-    ...softShadow(colors, 0.05, 6, 2),
-  },
-  settingsCardNarrow: { maxWidth: 720 },
-  // Solo Web: allarga la card "Gestione Classi" così la griglia sotto usa lo spazio libero
-  settingsCardClassiWideWeb: { maxWidth: 800 },
-  settingsCardTitle: {
-    color: colors.textMain,
-    fontSize: 15,
-    fontWeight: '700',
-    marginBottom: 12,
-  },
-  notificheGruppoTitolo: {
-    color: colors.primary,
-    fontSize: 13,
-    fontWeight: '700',
-    marginTop: 12,
-    marginBottom: 6,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  settingsMenuSottotitolo: {
-    color: colors.textMuted,
-    fontSize: 13,
-    marginBottom: 16,
-  },
-  settingsMenuGroup: {
-    marginBottom: 10,
-    maxWidth: 720,
-    width: '100%',
-    alignSelf: isRTL ? 'flex-end' : 'flex-start',
-  },
-  settingsMenuGroupHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    minHeight: 52,
-    ...softShadow(colors, 0.05, 6, 2),
-  },
-  settingsMenuGroupTitolo: {
-    color: colors.primary,
-    fontSize: 13,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    textAlign: isRTL ? 'right' : 'left',
-  },
-  settingsMenuGroupChevron: {
-    color: colors.primary,
-    fontSize: 20,
-    fontWeight: '700',
-  },
-  settingsMenuGroupContent: {
-    marginTop: 10,
-  },
-  settingsMenuList: Platform.OS === 'web'
-    ? { flexDirection: 'row', flexWrap: 'wrap', gap: 12, rowGap: 12, maxWidth: 820, width: '100%', alignSelf: isRTL ? 'flex-end' : 'flex-start' }
-    : { gap: 10, maxWidth: 720, width: '100%', alignSelf: isRTL ? 'flex-end' : 'flex-start' },
-  settingsMenuItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
-    paddingVertical: 16,
-    paddingHorizontal: 16,
-    minHeight: 52,
-    ...(Platform.OS === 'web' ? { width: '48.5%' } : {}),
-    ...softShadow(colors, 0.05, 6, 2),
-  },
-  settingsMenuItemLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    flex: 1,
-    flexShrink: 1,
-    minWidth: 0,
-  },
-  settingsMenuItemIcon: { fontSize: 20 },
-  settingsMenuItemLabel: {
-    color: colors.textMain,
-    fontSize: 15,
-    fontWeight: '600',
-    flexShrink: 1,
-    textAlign: isRTL ? 'right' : 'left',
-  },
-  settingsMenuItemChevron: {
-    color: colors.primary,
-    fontSize: 20,
-    fontWeight: '700',
-    flexShrink: 0,
-    marginLeft: isRTL ? 0 : 8,
-    marginRight: isRTL ? 8 : 0,
-  },
-  resetPanelCard: {
-    backgroundColor: colors.surface,
-    padding: 16,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: 8,
-    flexDirection: 'column',
-    alignItems: 'stretch',
-    justifyContent: 'flex-start',
-    maxWidth: 720,
-    width: '100%',
-    ...softShadow(colors, 0.05, 6, 2),
-  },
-  manualeUploadRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 14,
-    borderTopWidth: 1,
-  },
-
-  // ---- Tabelle ----
-  tableCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
-    marginBottom: 16,
-  },
-  // Wrapper per rendere le tabelle scorrevoli orizzontalmente quando lo spazio non basta
-  // (soprattutto su Android/telefoni stretti), così le colonne non vengono più "mangiate".
-  tableScrollWrap: {
-    width: '100%',
-    marginBottom: 16,
-  },
-  tableCardScrollable: {
-    flex: 1,
-    marginBottom: 0,
-  },
-  tableHeaderRow: {
-    flexDirection: 'row',
-    backgroundColor: colors.surfaceAlt,
-    borderBottomWidth: 2,
-    borderColor: colors.primary,
-  },
-  tableHeaderCell: {
-    color: colors.textMain,
-    fontWeight: '700',
-    fontSize: Platform.OS === 'web' ? 14 : 12,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    textAlign: isRTL ? 'right' : 'left',
-  },
-  tableRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderColor: colors.border,
-  },
-  tableRowAlt: { backgroundColor: colors.altRow },
-  tableCell: {
-    color: colors.textSub,
-    fontSize: Platform.OS === 'web' ? 14 : 12,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    textAlign: isRTL ? 'right' : 'left',
-  },
-
-  // ---- Profili: schede verticali (Android/iOS) ----
-  profiloCardMobile: {
-    backgroundColor: colors.surface,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 12,
-    marginBottom: 10,
-  },
-  profiloCardMobileNome: {
-    color: colors.textMain,
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 2,
-    textAlign: isRTL ? 'right' : 'left',
-  },
-  profiloCardMobileEmail: {
-    color: colors.textMuted,
-    fontSize: 12,
-    marginBottom: 8,
-    textAlign: isRTL ? 'right' : 'left',
-  },
-  profiloCardMobileRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 6,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  profiloCardMobileLabel: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  profiloCardMobileValue: {
-    color: colors.textSub,
-    fontSize: 13,
-    flexShrink: 1,
-    marginLeft: isRTL ? 0 : 8,
-    marginRight: isRTL ? 8 : 0,
-    textAlign: isRTL ? 'left' : 'right',
-  },
-
-  // ---- Colonne tabella ----
-  tableColAula: { flex: 1.3, minWidth: 130 },
-  tableColUtente: { flex: 1.1, minWidth: 100 },
-  tableColTipo: { flex: 0.9, minWidth: 90 },
-  // paddingHorizontal aggiunto: il badge di stato usa alignSelf per attaccarsi a un lato
-  // della colonna (destra in RTL, sinistra in LTR) — senza padding qui finiva incollato
-  // al bordo esterno della tabella proprio sul lato dove si allinea.
-  tableColStato: { flex: 1, minWidth: 80, paddingHorizontal: 8 },
-  tableColData: { flex: 0.9, minWidth: 80 },
-
-  // ---- Badge stato ----
-  statoBadge: {
-    // MODIFICATO: era fisso a 'flex-start' (sempre a sinistra), ma il testo
-    // della cella accanto (es. "Aula") si allinea a destra in arabo tramite
-    // textAlign — il badge restava comunque incollato a sinistra, dando
-    // un effetto di colonne non allineate tra loro nella versione araba.
-    alignSelf: isRTL ? 'flex-end' : 'flex-start',
-    borderRadius: 6,
-    paddingVertical: 3,
-    paddingHorizontal: 7,
-  },
-  statoBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#F8FAFC',
-  },
-
-  // ---- Checkbox ----
-  checkboxRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 12,
-    marginTop: 2,
-  },
-  checkboxBox: {
-    width: 22,
-    height: 22,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surface,
-  },
-  checkboxBoxChecked: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  checkboxCheckmark: {
-    color: colors.primaryText,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  checkboxLabel: {
-    color: colors.textMain,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  label: {
-    color: colors.textMain,
-    fontSize: 14,
-    fontWeight: '600',
-    marginBottom: 6,
-    marginTop: 4,
-  },
-
-  // ---- Modale Permessi (Impostazioni Avanzate) – tabella ----
-  permTable: {
-    backgroundColor: colors.surface,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
-    marginTop: 4,
-    marginBottom: 8,
-  },
-  permTableHeaderRow: {
-    // MODIFICATO: era sempre 'row' — in arabo le celle sotto (etichetta a
-    // destra, interruttore a sinistra) si leggevano al contrario rispetto
-    // all'intestazione, che restava nell'ordine italiano.
-    flexDirection: isRTL ? 'row-reverse' : 'row',
-    backgroundColor: colors.surfaceAlt,
-    borderBottomWidth: 2,
-    borderColor: colors.primary,
-  },
-  permTableHeaderCell: {
-    color: colors.textMain,
-    fontWeight: '700',
-    fontSize: Platform.OS === 'web' ? 14 : 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    textAlign: isRTL ? 'right' : 'left',
-  },
-  permTableHeaderCellCenter: { textAlign: 'center' },
-  permTableCategoriaRow: {
-    backgroundColor: colors.surfaceAlt,
-    paddingVertical: 7,
-    paddingHorizontal: 12,
-    borderBottomWidth: 1,
-    borderColor: colors.border,
-    borderLeftWidth: isRTL ? 0 : 3,
-    borderRightWidth: isRTL ? 3 : 0,
-    borderLeftColor: colors.primary,
-    borderRightColor: colors.primary,
-  },
-  permTableCategoriaText: {
-    color: colors.textMain,
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-    textAlign: isRTL ? 'right' : 'left',
-  },
-  permTableRow: {
-    // MODIFICATO: come sopra, la riga va invertita in arabo perché al suo
-    // interno il testo è già allineato a destra (vedi permTableCellLabel) —
-    // senza invertire anche l'ordine, l'etichetta restava a sinistra mentre
-    // il testo dentro era scritto verso destra: risultato disallineato.
-    flexDirection: isRTL ? 'row-reverse' : 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderBottomWidth: 1,
-    borderColor: colors.border,
-  },
-  permTableCellLabel: {
-    color: colors.textMain,
-    fontSize: Platform.OS === 'web' ? 14 : 13,
-    textAlign: isRTL ? 'right' : 'left',
-  },
-  permTableCellToggle: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingLeft: isRTL ? 0 : 10,
-    paddingRight: isRTL ? 10 : 0,
-  },
-  permessoBadgeOverride: {
-    backgroundColor: 'transparent',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.primary,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  permessoBadgeOverrideText: {
-    color: colors.primary,
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  legendaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 16,
-    marginBottom: 18,
-  },
-  legendaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  legendaDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-
-  // ---- Fasce orarie ----
-  fasceGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 12,
-  },
-  fasciaChip: {
-    backgroundColor: colors.surface,
-    paddingVertical: 9,
-    paddingHorizontal: 13,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'flex-start',
-  },
-  fasciaSelected: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  fasciaOccupata: {
-    backgroundColor: colors.border,
-    opacity: 0.5,
-  },
-  fasciaPassata: {
-    backgroundColor: colors.surfaceAlt,
-    opacity: 0.35,
-    borderStyle: 'dashed',
-  },
-  fasciaText: {
-    color: colors.textMain,
-    fontSize: Platform.OS === 'web' ? 15 : 13,
-    textAlign: 'center',
-  },
-  fasciaTextSelected: {
-    color: colors.primaryText,
-    fontWeight: '700',
-  },
-  fasciaTextDisabilitata: {
-    color: colors.textMuted,
-  },
-
-  // ---- Calendar / Grid giorni ----
-  dayGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 20,
-    justifyContent: Platform.OS === 'android' ? 'center' : 'flex-start',
-  },
-  dayButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  dayButtonFree: { backgroundColor: colors.success },
-  dayButtonBusy: { backgroundColor: colors.danger },
-  dayButtonPast: { backgroundColor: colors.surface, opacity: 0.4 },
-  dayButtonPending: { backgroundColor: colors.warning },
-  dayButtonText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  dayButtonTextPast: { color: colors.textMuted },
-  dayButtonTextPending: { color: colors.warningText },
-  dayLegendDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-  },
-
-  // ---- Modali ----
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: colors.overlay,
-    justifyContent: 'center',
-    padding: 20,
-  },
-  modalContentFixed: {
-    backgroundColor: colors.bg,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.border,
-    maxHeight: '85%',
-    padding: 18,
-    flexDirection: 'column',
-    maxWidth: 500,
-    width: '100%',
-    alignSelf: 'center',
-    ...softShadow(colors, 0.22, 16, 6),
-  },
-  // Variante più larga, per modali con contenuti tabellari (es. Permessi avanzati)
-  modalContentWide: {
-    maxWidth: Platform.OS === 'web' ? 560 : 500,
-  },
-  modalHeaderFixed: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  modalTitle: {
-    color: colors.textMain,
-    fontSize: Platform.OS === 'web' ? 18 : 18,
-    fontWeight: '700',
-    flex: 1,
-    // Spazio verso il pulsante di chiusura "✕": in RTL il mirroring nativo lo sposta
-    // a sinistra del titolo, quindi il padding va sul lato opposto rispetto a LTR.
-    paddingRight: isRTL ? 0 : 8,
-    paddingLeft: isRTL ? 8 : 0,
-  },
-  closeText: {
-    color: colors.textMain,
-    fontSize: Platform.OS === 'web' ? 19 : 18,
-  },
-  modalBodyScrollable: {
-    flexGrow: 0,
-    flexShrink: 1,
-  },
-  modalFooterFixed: {
-    paddingTop: 14,
-    borderTopWidth: 1,
-    borderColor: colors.border,
-    marginTop: 10,
-  },
-
-  // ---- Dropdown ----
-  dropdownTrigger: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 2,
-    borderColor: colors.primary,
-    borderRadius: 10,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    marginBottom: 16,
-    ...softShadow(colors, 0.15, 6, 3),
-  },
-  dropdownTriggerText: {
-    color: colors.textMain,
-    fontSize: Platform.OS === 'web' ? 14 : 14,
-    fontWeight: '600',
-  },
-  dropdownArrow: {
-    color: colors.textMuted,
-    fontSize: 12,
-  },
-  dropdownOptionsList: {
-    backgroundColor: colors.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 8,
-    maxWidth: 340,
-    width: '90%',
-    alignSelf: 'center',
-  },
-  // Overlay per dropdown aperti SOPRA una finestra modale già visibile
-  // (es. "Scegli Classe" dentro "Modifica Profilo"). Non è un nuovo Modal
-  // nativo: è una View assoluta dentro la modale genitore, così è sempre
-  // garantito che appaia sopra e non "dietro" la finestra che la contiene.
-  dropdownOverlayInModal: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: colors.overlay,
-    justifyContent: 'center',
-    padding: 20,
-    borderRadius: 16,
-    zIndex: 50,
-    elevation: 50,
-  },
-  dropdownOption: {
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-  },
-  dropdownOptionActive: {
-    backgroundColor: colors.primary,
-  },
-  dropdownOptionText: {
-    color: colors.textMain,
-    fontSize: Platform.OS === 'web' ? 15 : 15,
-  },
-  dropdownOptionTextActive: {
-    color: colors.primaryText,
-    fontWeight: '700',
-  },
-
-  // ---- Gestione prenotazioni ----
-  gestioneListMeta: {
-    color: colors.textMuted,
-    fontSize: 12,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginTop: 10,
-    flexWrap: 'wrap',
-  },
-  btnApprove: {
-    backgroundColor: colors.success,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-  },
-  btnReject: {
-    backgroundColor: colors.danger,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-  },
-  btnDelete: {
-    backgroundColor: colors.moveBtn,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-  },
-  btnText: {
-    color: '#F8FAFC',
-    fontWeight: '700',
-    fontSize: 12,
-  },
-
-  // ---- Calendario righe ----
-  calRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 10,
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-    marginBottom: 7,
-  },
-  calRowText: {
-    color: colors.textSub,
-    fontSize: 13,
-    flex: 1,
-    paddingRight: 8,
-  },
-  calRowAula: {
-    color: colors.textMain,
-    fontWeight: '700',
-  },
-  calRowMia: {
-    color: colors.primary,
-    fontWeight: '700',
-  },
-  calRowOccupata: {
-    color: colors.textMuted,
-    fontWeight: '700',
-  },
-  calDeleteBtn: {
-    backgroundColor: colors.moveBtn,
-    width: 27,
-    height: 27,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  calDeleteBtnText: {
-    color: '#F8FAFC',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-
-  // ---- Storico / Diario ----
-  storicoBlocco: {
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: 10,
-    padding: 12,
-    marginTop: 4,
-    marginBottom: 16,
-    gap: 6,
-  },
-  storicoRiga: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  storicoLabel: {
-    color: colors.textMuted,
-    fontSize: 12,
-  },
-  storicoValore: {
-    color: colors.textMain,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  diarioBlocco: { marginTop: 8 },
-  diarioVoce: {
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: 8,
-    padding: 10,
-    marginBottom: 6,
-    gap: 2,
-  },
-  diarioVoceNonLetta: {
-    backgroundColor: colors.surface,
-    borderLeftWidth: 4,
-    borderLeftColor: colors.primary,
-    ...softShadow(colors, 0.12, 4, 2),
-  },
-  diarioVoceLetta: { opacity: 0.68 },
-  diarioVoceHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  diarioAutore: {
-    color: colors.primary,
-    fontWeight: '700',
-    fontSize: 12,
-  },
-  diarioAutoreLetta: {
-    color: colors.textMuted,
-    fontWeight: '600',
-  },
-  diarioPallino: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: colors.primary,
-  },
-  diarioTimestamp: {
-    color: colors.textMuted,
-    fontSize: 11,
-  },
-  diarioTesto: {
-    color: colors.textSub,
-    fontSize: 13,
-  },
-  diarioVuoto: {
-    color: colors.textMuted,
-    fontSize: 13,
-    textAlign: 'center',
-    marginVertical: 12,
-  },
-
-  // ---- Bottoni piccoli ----
-  smallMoveBtn: {
-    backgroundColor: colors.moveBtn,
-    paddingHorizontal: 9,
-    paddingVertical: 9,
-    borderRadius: 10,
-  },
-  smallEditBtn: {
-    backgroundColor: colors.border,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-    borderRadius: 10,
-  },
-  smallDeleteBtn: {
-    backgroundColor: colors.danger,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-    borderRadius: 10,
-  },
-  editToggleBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  editToggleBtnText: {
-    color: colors.primaryText,
-    fontWeight: '600',
-    fontSize: 12,
-  },
-
-  // ---- Add button ----
-  addButton: {
-    backgroundColor: colors.primary,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 10,
-  },
-  addButtonText: {
-    color: colors.primaryText,
-    fontWeight: '700',
-    fontSize: 14,
-  },
-
-  // ---- Tabs ----
-  tabButton: {
-    paddingHorizontal: 13,
-    paddingVertical: 9,
-    borderRadius: 10,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  tabButtonActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  tabButtonText: {
-    color: colors.textMuted,
-    fontSize: 14,
-  },
-  tabButtonTextActive: {
-    color: colors.primaryText,
-    fontWeight: '700',
-  },
-
-  // ---- Filtri (chip) ----
-  filterChip: {
-    backgroundColor: colors.surface,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignSelf: 'flex-start',
-  },
-  filterChipActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  filterChipText: {
-    color: colors.textMain,
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  filterChipTextActive: {
-    color: colors.primaryText,
-    fontWeight: '700',
-  },
-
-  // ---- Month tabs ----
-  monthTabChip: {
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 2,
-    borderColor: colors.border,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    justifyContent: 'center',
-  },
-  monthTabChipActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  monthTabChipText: {
-    color: colors.textMain,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  monthTabChipTextActive: {
-    color: colors.primaryText,
-    fontWeight: '700',
-  },
-
-  // ---- Speciali ----
-  specialiButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 2,
-    borderColor: colors.danger,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginBottom: 16,
-    alignSelf: 'flex-start',
-  },
-  // Solo Android: riga che affianca "Speciali" e il selettore del mese, 50/50
-  specialiMeseRowAndroid: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 16,
-  },
-  specialiButtonAndroidHalf: {
-    flex: 1,
-    justifyContent: 'center',
-    marginBottom: 0,
-    alignSelf: 'auto',
-  },
-  dropdownTriggerAndroidHalf: {
-    flex: 1,
-    marginBottom: 0,
-  },
-  // Solo WEB: riga che affianca "Speciali" e il selettore del mese, restringendo
-  // quest'ultimo alla sua larghezza naturale invece di occupare tutta la riga.
-  specialiMeseRowWeb: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginBottom: 16,
-    flexWrap: 'wrap',
-  },
-  specialiButtonWebRow: {
-    marginBottom: 0,
-  },
-  dropdownTriggerWebRow: {
-    marginBottom: 0,
-    flexGrow: 0,
-    flexShrink: 0,
-    minWidth: 200,
-  },
-  specialiButtonText: {
-    color: colors.danger,
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  specialiButtonBadge: {
-    backgroundColor: colors.danger,
-    borderRadius: 10,
-    minWidth: 20,
-    height: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 5,
-  },
-  specialiButtonBadgeText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 11,
-  },
-
-  // ---- Link "Indietro" ----
-  backLinkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 16,
-    alignSelf: 'flex-start',
-  },
-  backLinkText: {
-    color: colors.primary,
-    fontWeight: '700',
-    fontSize: 14,
-  },
-
-  // ---- Esportazione / Excel ----
-  excelTable: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 10,
-    overflow: 'hidden',
-  },
-  excelRowHeader: {
-    flexDirection: 'row',
-    backgroundColor: colors.border,
-    borderBottomWidth: 1,
-    borderColor: colors.moveBtn,
-  },
-  excelCellHeader: {
-    color: colors.textMain,
-    fontWeight: '700',
-    padding: 10,
-    fontSize: 14,
-    textAlign: 'center',
-  },
-  excelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderColor: colors.surface,
-  },
-  excelRowEven: { backgroundColor: colors.bg },
-  excelRowOdd: { backgroundColor: colors.altRow },
-  excelCell: {
-    color: colors.textSub,
-    padding: 10,
-    fontSize: 14,
-    textAlign: 'center',
-  },
-  excelDeleteBtn: {
-    backgroundColor: colors.danger,
-    padding: 7,
-    borderRadius: 8,
-    alignItems: 'center',
-    margin: 4,
-  },
-  excelDeleteText: {
-    color: '#FFF',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-
-  // ---- Tabella utenti compatta (solo Android, sezione Impostazioni > Blocca) ----
-  compactHintText: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontStyle: 'italic',
-    marginBottom: 8,
-  },
-  compactUserRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 10,
-    gap: 10,
-  },
-  compactUserName: {
-    color: colors.textMain,
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  compactUserEmail: {
-    color: colors.textSub,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  compactUserExpandIcon: {
-    color: colors.textMuted,
-    fontSize: 12,
-  },
-  compactUserDetails: {
-    paddingHorizontal: 10,
-    paddingBottom: 12,
-  },
-  compactUserDetailRow: {
-    color: colors.textSub,
-    fontSize: 13,
-  },
-
-  // ---- Date picker ----
-  datePickerButton: {
-    backgroundColor: colors.surface,
-    padding: 13,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: 12,
-  },
-  datePickerButtonText: {
-    color: colors.primary,
-    fontSize: 15,
-  },
-
-  // ---- Campi dinamici (partecipanti) ----
-  dynamicFieldRow: {
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  removeFieldBtn: {
-    backgroundColor: colors.danger,
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addFieldBtn: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderStyle: 'dashed',
-    padding: 11,
-    borderRadius: 10,
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  addFieldBtnText: {
-    color: colors.primary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-
-  // ---- Ripetizione ----
-  ripetizioneRiepilogo: {
-    color: colors.textMuted,
-    fontSize: 12,
-    marginTop: 6,
-    fontStyle: 'italic',
-  },
-  avvisoSpeciale: {
-    backgroundColor: 'rgba(220,38,38,0.12)',
-    borderWidth: 1,
-    borderColor: colors.danger,
-    borderRadius: 8,
-    padding: 10,
-    marginTop: 8,
-  },
-  avvisoSpecialeTesto: {
-    color: colors.danger,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-
-  // ---- Testi informativi ----
-  infoText: {
-    color: colors.textSub,
-    fontSize: Platform.OS === 'web' ? 15 : 13,
-    marginTop: 2,
-  },
-  infoTextSmall: {
-    color: colors.textMuted,
-    fontSize: 11,
-  },
-  blockedText: {
-    color: colors.danger,
-    textAlign: 'center',
-    marginBottom: 12,
-    fontSize: 15,
-  },
-
-  // ---- Download Android banner ----
-
-  // ---- App name ----
-  appName: {
-    color: colors.primary,
-    fontSize: 17,
-    fontWeight: '700',
-    textAlign: 'center',
-    marginTop: 6,
-    marginBottom: 20,
-    letterSpacing: 0.5,
-  },
-  appNameSmall: {
-    color: colors.primary,
-    fontSize: Platform.OS === 'web' ? 17 : 12,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-    fontFamily: FONT_FAMILY,
-    marginTop: Platform.OS === 'web' ? 5 : 3,
-    textAlign: 'center',
-  },
-
-  // ---- Verifica email ----
-  verifyTitle: {
-    color: colors.textMain,
-    fontSize: 18,
-    fontWeight: '700',
-    textAlign: 'center',
-    marginBottom: 12,
-  },
-  verifyText: {
-    color: colors.textMuted,
-    fontSize: 14,
-    textAlign: 'center',
-    marginBottom: 24,
-    lineHeight: 20,
-  },
-
-  // ---- Utenti ----
-  utentiColNome: { flex: 1, minWidth: 130 },
-  utentiColEmail: { flex: 2.3, minWidth: 200 },
-  utentiColStato: { flex: 1.1, minWidth: 130 },
-  utentiAzioneRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 10,
-    marginTop: 4,
-  },
-  utentiAzioneBtn: {
-    backgroundColor: colors.border,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-    borderRadius: 10,
-  },
-  utentiAzioneBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  utentiAzioneDeleteBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.danger,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  utentiAzioneDeleteBtnText: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '700',
-    lineHeight: 20,
-  },
-
-  // ---- Riga tra due elementi (rowBetween) ----
-  rowBetween: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    padding: 10,
-    borderRadius: 10,
-    marginBottom: 6,
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-
-  // ---- Form row ----
-  formRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 16,
-    flexWrap: 'wrap',
-    alignItems: 'center',
-  },
-
-  // ---- Griglia schede Classi (Impostazioni > Classi) ----
-  classiGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    marginTop: 8,
-  },
-  classeCard: {
-    backgroundColor: colors.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    minWidth: 92,
-    alignItems: 'center',
-    gap: 8,
-  },
-  classeCardNome: {
-    color: colors.textMain,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  classeCardAzioni: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  classeCardBtnModifica: {
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  classeCardBtnModificaText: {
-    color: colors.textMain,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  classeCardBtnRimuovi: {
-    backgroundColor: colors.danger,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  classeCardBtnRimuoviText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-});
-
-const qrStyles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  box: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 24,
-    width: 320,
-    alignItems: 'center',
-  },
-  title: {
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 16,
-    textAlign: 'center',
-    color: '#1a1a1a',
-  },
-  choiceBtn: {
-    backgroundColor: '#f0f0f0',
-    borderRadius: 10,
-    paddingVertical: 14,
-    paddingHorizontal: 20,
-    width: '100%',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  choiceBtnText: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#1a1a1a',
-  },
-  closeBtn: {
-    marginTop: 8,
-    paddingVertical: 8,
-  },
-  closeBtnText: {
-    color: '#888',
-    fontSize: 14,
-  },
-  qrImage: {
-    width: 260,
-    height: 260,
-    marginBottom: 12,
-  },
-  hint: {
-    fontSize: 12,
-    color: '#888',
-    textAlign: 'center',
-    marginBottom: 8,
-  },
-});

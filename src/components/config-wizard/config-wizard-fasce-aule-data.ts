@@ -24,7 +24,8 @@ export const FASCE_AULE_DEFAULT: FasciaOraria[] = Array.from({ length: 14 }, (_,
 
 /** Ascolta in tempo reale l'unica configurazione di fasce orarie delle aule generali. Documento
     assente (installazione esistente, mai salvato da qui) → si usa FASCE_AULE_DEFAULT. */
-export function useFasceOrarieAule(db: Firestore): { fasce: FasciaOraria[]; caricamento: boolean } {
+/** utenteId: si ricollega dopo il login (prima il database rifiuta la lettura e non riprova da solo). */
+export function useFasceOrarieAule(db: Firestore, utenteId?: string): { fasce: FasciaOraria[]; caricamento: boolean } {
   const [fasce, setFasce] = useState<FasciaOraria[]>(FASCE_AULE_DEFAULT);
   const [caricamento, setCaricamento] = useState(true);
 
@@ -39,7 +40,7 @@ export function useFasceOrarieAule(db: Firestore): { fasce: FasciaOraria[]; cari
       () => setCaricamento(false)
     );
     return () => unsub();
-  }, [db]);
+  }, [db, utenteId]);
 
   return { fasce, caricamento };
 }

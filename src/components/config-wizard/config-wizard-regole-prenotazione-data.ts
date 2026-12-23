@@ -25,7 +25,8 @@ export const REGOLE_PRENOTAZIONE_AULE_DEFAULT: RegolePrenotazioneAule = {
 
 /** Ascolta in tempo reale l'unica configurazione delle regole di prenotazione delle aule generali.
     Documento assente (installazione esistente, mai salvato da qui) → si usa il default. */
-export function useRegolePrenotazioneAule(db: Firestore): { regole: RegolePrenotazioneAule; caricamento: boolean } {
+/** utenteId: si ricollega dopo il login (prima il database rifiuta la lettura e non riprova da solo). */
+export function useRegolePrenotazioneAule(db: Firestore, utenteId?: string): { regole: RegolePrenotazioneAule; caricamento: boolean } {
   const [regole, setRegole] = useState<RegolePrenotazioneAule>(REGOLE_PRENOTAZIONE_AULE_DEFAULT);
   const [caricamento, setCaricamento] = useState(true);
 
@@ -45,7 +46,7 @@ export function useRegolePrenotazioneAule(db: Firestore): { regole: RegolePrenot
       () => setCaricamento(false)
     );
     return () => unsub();
-  }, [db]);
+  }, [db, utenteId]);
 
   return { regole, caricamento };
 }

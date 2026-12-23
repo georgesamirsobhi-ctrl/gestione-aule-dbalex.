@@ -26,19 +26,26 @@ if (!admin.apps.length) {
 
 // Stessa logica permessi già usata nel sito (index.tsx), duplicata qui
 // perché questa funzione gira in un ambiente separato dal client.
-const RUOLI_TIPO_SEGRETERIA = ['segreteria', 'presideIpi', 'vicePresideIpi', 'presideAbm', 'oratorio'];
-const puoGestireUtenti = (ruolo) => ruolo === 'gestore' || RUOLI_TIPO_SEGRETERIA.includes(ruolo);
+const RUOLI_TIPO_SEGRETERIA = ['segreteria', 'segreteriaSBase', 'presideIpi', 'vicePresideIpi', 'presideAbm', 'oratorio'];
+const puoGestireUtenti = (ruolo) => ruolo === 'gestore' || ruolo === 'economo' || RUOLI_TIPO_SEGRETERIA.includes(ruolo);
 
-function setCors(res) {
-  // Il sito su Firebase Hosting chiama questa funzione da un dominio diverso
-  // da quello di Vercel: senza questi header il browser bloccherebbe la richiesta.
-  res.setHeader('Access-Control-Allow-Origin', '*');
+// Siti che possono chiamare questa funzione dal browser. L'app Android non usa il CORS.
+const ORIGINI_AMMESSE = [
+  'https://gestione-aule-dbalex.vercel.app',
+  'https://gestione-aule-f9286.web.app',
+  'https://gestione-aule-f9286.firebaseapp.com',
+];
+
+function setCors(req, res) {
+  const origine = req.headers.origin;
+  if (ORIGINI_AMMESSE.includes(origine)) res.setHeader('Access-Control-Allow-Origin', origine);
+  res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
 }
 
 module.exports = async (req, res) => {
-  setCors(res);
+  setCors(req, res);
 
   if (req.method === 'OPTIONS') {
     res.status(204).end();
@@ -58,7 +65,7 @@ module.exports = async (req, res) => {
     }
 
     // Verifica che il token sia valido e recente: dimostra chi sta chiamando.
-    const decoded = await admin.auth().verifyIdToken(idToken);
+    const decoded = await admin.auth().verifyIdToken(idToken, true);
     const callerUid = decoded.uid;
 
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
@@ -82,12 +89,21 @@ module.exports = async (req, res) => {
     }
     const caller = callerSnap.data() || {};
     const permessi = caller.permessiSovrascritti || {};
-    const autorizzato =
-      permessi.puoGestireUtenti !== undefined
+    const verificato = decoded.email_verified === true || caller.creatoDaGestore === true;
+    const autorizzato = caller.bloccato === true || !verificato
+      ? false
+      : permessi.puoGestireUtenti !== undefined && permessi.puoGestireUtenti !== null
         ? !!permessi.puoGestireUtenti
         : puoGestireUtenti(caller.role);
     if (!autorizzato) {
       res.status(403).json({ error: 'Non hai i permessi per eliminare utenti.' });
+      return;
+    }
+
+    // Solo il Direttore può eliminare un Direttore.
+    const targetSnap = await db.collection('users').doc(targetUid).get();
+    if (targetSnap.exists && (targetSnap.data() || {}).role === 'gestore' && caller.role !== 'gestore') {
+      res.status(403).json({ error: 'Solo il Direttore può eliminare un Direttore.' });
       return;
     }
 
@@ -109,6 +125,11 @@ module.exports = async (req, res) => {
     res.status(200).json({ ok: true });
   } catch (e) {
     console.error('delete-user error:', e);
-    res.status(500).json({ error: (e && e.message) || 'Errore interno' });
+    if (e && typeof e.code === 'string' && e.code.startsWith('auth/') && /token|session/.test(e.code)) {
+      res.status(401).json({ error: 'Sessione scaduta: esci e accedi di nuovo.' });
+      return;
+    }
+    // Il dettaglio resta nei log del server.
+    res.status(500).json({ error: 'Eliminazione non riuscita. Riprova.' });
   }
 };

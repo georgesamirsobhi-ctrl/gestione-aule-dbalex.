@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { browserLocalPersistence, getAuth, getReactNativePersistence, initializeAuth } from 'firebase/auth';
+import { browserLocalPersistence, browserSessionPersistence, getAuth, getReactNativePersistence, initializeAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import { Platform } from 'react-native';
 
@@ -33,10 +33,16 @@ const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 // viene salvata sul dispositivo e ripristinata automaticamente: l'utente
 // resta loggato tra un'apertura e l'altra dell'app, esattamente come le
 // altre app che usano il login persistente.
+//
+// Sul sito aperto in un browser la sessione dura finché il browser resta aperto (i computer
+// della scuola sono condivisi). Nell'app e sul sito aggiunto alla Home del telefono resta attiva.
+const sitoInstallato = Platform.OS === 'web' && typeof window !== 'undefined' &&
+  (window.navigator?.standalone === true || !!window.matchMedia?.('(display-mode: standalone)').matches);
+
 let auth;
 if (Platform.OS === 'web') {
   try {
-    auth = initializeAuth(app, { persistence: browserLocalPersistence });
+    auth = initializeAuth(app, { persistence: sitoInstallato ? browserLocalPersistence : browserSessionPersistence });
   } catch (e) {
     // initializeAuth() può essere chiamata una sola volta per app: se il
     // modulo viene ricaricato (Fast Refresh) e l'auth esiste già, riusiamo
