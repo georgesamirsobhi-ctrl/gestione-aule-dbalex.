@@ -58,6 +58,7 @@ import {
 import { salvaProfiloAulaStudio, useAulaStudioPrenotazioniAttive, salvaAulaStudioPrenotazioniAttive } from '@/components/aula-studio/aula-studio-data';
 import ConfigWizard from '@/components/config-wizard/config-wizard';
 import { BarraAggiornamentiApp, EditorVersioneApk } from '@/components/aggiornamenti-app';
+import { CalendarioMese } from '@/components/calendario-mese';
 import { HomeRiepilogo } from '@/components/home-riepilogo';
 import { RiquadroInstallaApp, StrisciaIphone } from '@/components/installa-app';
 import { fasceOrarieAuleComeStringhe, useFasceOrarieAule } from '@/components/config-wizard/config-wizard-fasce-aule-data';
@@ -432,6 +433,10 @@ export default function App() {
   useEffect(() => {
     if (Platform.OS === 'web' && typeof document !== 'undefined') document.documentElement.lang = lang;
   }, [lang]);
+  // Barre di scorrimento e icone dei campi data seguono il tema.
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') document.documentElement.style.colorScheme = isDarkMode ? 'dark' : 'light';
+  }, [isDarkMode]);
   const [erroreDati, setErroreDati] = useState(false); // true se il database non sta inviando aggiornamenti
   const [invioPrenotazione, setInvioPrenotazione] = useState(false); // true mentre si salva
   const invioInCorso = useRef(false); // blocca subito il doppio tocco: lo stato si aggiorna solo al disegno successivo
@@ -3643,10 +3648,10 @@ export default function App() {
             </View>
           </TouchableOpacity>
         </View>
-        <View style={styles.headerCenterGroup}>
-          <AppLogo style={sitoSuTelefono ? { width: 38, height: 38 } : schermoStretto ? { width: 104, height: 36 } : { width: 210, height: 73 }} />
+        <View style={[styles.headerCenterGroup, !schermoStretto && { flexDirection: 'row', gap: 10 }]}>
+          <AppLogo style={sitoSuTelefono ? { width: 38, height: 38 } : schermoStretto ? { width: 104, height: 36 } : { width: 44, height: 44 }} />
           {!sitoSuTelefono && (
-            <Text style={[styles.appNameSmall, schermoStretto && { fontSize: 12, marginTop: 3 }]} numberOfLines={1}>{t('appName', lang)}</Text>
+            <Text style={[styles.appNameSmall, schermoStretto ? { fontSize: 12, marginTop: 3 } : { marginTop: 0 }]} numberOfLines={1}>{t('appName', lang)}</Text>
           )}
         </View>
         <View style={[styles.headerSideGroup, { justifyContent: isRTL ? 'flex-start' : 'flex-end' }]}>
@@ -4001,36 +4006,22 @@ export default function App() {
                 </TouchableOpacity>
               </Modal>
 
-              <View style={{ flexDirection: 'row', gap: 16, marginBottom: 16 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <View style={[styles.dayLegendDot, { backgroundColor: colors.success }]} />
-                  <Text style={styles.infoTextSmall}>{lang === 'ar' ? 'متاح' : 'Libero'}</Text>
-                </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <View style={[styles.dayLegendDot, { backgroundColor: colors.danger }]} />
-                  <Text style={styles.infoTextSmall}>{lang === 'ar' ? 'محجوز' : 'Occupato'}</Text>
-                </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+                <View style={[styles.dayLegendDot, { backgroundColor: colors.danger }]} />
+                <Text style={styles.infoTextSmall}>{lang === 'ar' ? 'يوم به حجوزات (العدد)' : 'Giorno con prenotazioni (quante)'}</Text>
               </View>
 
-              <View style={styles.dayGrid}>
-                {Array.from({ length: giorniNelMese }, (_, i) => i + 1).map((giorno) => {
-                  const giornoStr = `${selezioneAttiva}-${String(giorno).padStart(2, '0')}`;
-                  const passato = giornoStr < oggiStr;
-                  const occupato = prenotazioniGiorno(giornoStr).length > 0;
-                  return (
-                    <TouchableOpacity accessibilityRole="button"
-                      key={giornoStr}
-                      style={[
-                        styles.dayButton,
-                        passato ? styles.dayButtonPast : (occupato ? styles.dayButtonBusy : styles.dayButtonFree)
-                      ]}
-                      onPress={() => setGiornoCalendarioSelezionato(giornoStr)}
-                    >
-                      <Text style={[styles.dayButtonText, passato && styles.dayButtonTextPast]}>{numArabo(giorno, lang)}</Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+              <CalendarioMese
+                annoMese={selezioneAttiva}
+                lang={lang as any}
+                colors={colors as any}
+                spegniPassati
+                onGiorno={setGiornoCalendarioSelezionato}
+                evidenza={(g) => {
+                  const numero = prenotazioniGiorno(g).length;
+                  return numero ? { sfondo: colors.danger, testo: colors.testoSuStato, numero, descrizione: lang === 'ar' ? 'حجوزات' : 'prenotazioni' } : null;
+                }}
+              />
 
               <Modal visible={giornoCalendarioSelezionato !== null} animationType="slide" transparent onRequestClose={() => setGiornoCalendarioSelezionato(null)}>
                 <View style={styles.modalOverlay}>
@@ -4461,7 +4452,6 @@ export default function App() {
           const giorniNelMese = new Date(annoSel, meseSel, 0).getDate();
 
           const prenotazioniGiornoGestione = (giornoStr) => prenotazioniGestibili.filter((p) => p.data === giornoStr);
-          const haPendenti = (giornoStr) => prenotazioniGiornoGestione(giornoStr).some((p) => p.stato === 'In attesa');
           const prenotazioniDelGiornoGestione = giornoGestioneSelezionato ? prenotazioniGiornoGestione(giornoGestioneSelezionato) : [];
 
           return (
@@ -4545,32 +4535,21 @@ export default function App() {
                     </TouchableOpacity>
                   </Modal>
 
-                  <View style={{ flexDirection: 'row', gap: 16, marginBottom: 16, flexWrap: 'wrap' }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <View style={[styles.dayLegendDot, { backgroundColor: colors.success }]} />
-                      <Text style={styles.infoTextSmall}>{t('legendaNessunaAttesa', lang)}</Text>
-                    </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <View style={[styles.dayLegendDot, { backgroundColor: colors.warning }]} />
-                      <Text style={styles.infoTextSmall}>{t('legendaInAttesa', lang)}</Text>
-                    </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}>
+                    <View style={[styles.dayLegendDot, { backgroundColor: colors.warning }]} />
+                    <Text style={styles.infoTextSmall}>{t('legendaInAttesa', lang)}</Text>
                   </View>
 
-                  <View style={styles.dayGrid}>
-                    {Array.from({ length: giorniNelMese }, (_, i) => i + 1).map((giorno) => {
-                      const giornoStr = `${selezioneAttiva}-${String(giorno).padStart(2, '0')}`;
-                      const pendente = haPendenti(giornoStr);
-                      return (
-                        <TouchableOpacity accessibilityRole="button"
-                          key={giornoStr}
-                          style={[styles.dayButton, pendente ? styles.dayButtonPending : styles.dayButtonFree]}
-                          onPress={() => setGiornoGestioneSelezionato(giornoStr)}
-                        >
-                          <Text style={[styles.dayButtonText, pendente && styles.dayButtonTextPending]}>{numArabo(giorno, lang)}</Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
+                  <CalendarioMese
+                    annoMese={selezioneAttiva}
+                    lang={lang as any}
+                    colors={colors as any}
+                    onGiorno={setGiornoGestioneSelezionato}
+                    evidenza={(g) => {
+                      const numero = prenotazioniGiornoGestione(g).filter((p) => p.stato === 'In attesa').length;
+                      return numero ? { sfondo: colors.warning, testo: colors.warningText, numero, descrizione: t('inAttesa', lang) } : null;
+                    }}
+                  />
                 </>
               )}
 
@@ -6403,7 +6382,7 @@ export default function App() {
                 // Stato locale per i filtri (già definito globalmente)
                 // e per la modifica profilo (già definito)
                 return (
-                  <View style={[styles.settingsCard, Platform.OS === 'web' && { maxWidth: 1100 }]}>
+                  <View style={[styles.settingsCard, Platform.OS === 'web' && { maxWidth: '100%' }]}>
                     <Text style={styles.settingsCardTitle}>{t('profili', lang)}</Text>
                     <Text style={[styles.infoText, { marginTop: -4, marginBottom: 12 }]}>{t('notaClicRigaProfilo', lang)}</Text>
 
@@ -6561,7 +6540,7 @@ export default function App() {
             {canApprovarePrenotazioni && (
               <TouchableOpacity accessibilityRole="button" style={styles.bottomTabItem} onPress={() => setVistaAttiva('gestione')}>
                 <Ionicons name={vistaAttiva === 'gestione' ? 'clipboard' : 'clipboard-outline'} size={22} color={vistaAttiva === 'gestione' ? colors.accento : colors.textMuted} />
-                <Text style={[styles.bottomTabLabel, vistaAttiva === 'gestione' && styles.bottomTabLabelActive]} numberOfLines={1}>{t('navGestione', lang)}</Text>
+                <Text style={[styles.bottomTabLabel, vistaAttiva === 'gestione' && styles.bottomTabLabelActive]} numberOfLines={1}>{lang === 'ar' ? 'الإدارة' : 'Gestione'}</Text>
               </TouchableOpacity>
             )}
             <TouchableOpacity accessibilityRole="button" style={styles.bottomTabItem} onPress={() => setVistaAttiva('manutenzione')}>
@@ -6610,7 +6589,7 @@ export default function App() {
               ) : (
                 <>
                   <TouchableOpacity accessibilityRole="button" style={styles.datePickerButton} onPress={() => setShowDatePicker(true)}>
-                    <Text style={styles.datePickerButtonText}>📅 {dataPrenotazione}</Text>
+                    <Text style={styles.datePickerButtonText}>📅 {dataArabo(dataPrenotazione.split('-').reverse().join('/'), lang)}</Text>
                   </TouchableOpacity>
                   {showDatePicker && (
                     <DateTimePicker
@@ -6694,17 +6673,17 @@ export default function App() {
                       ]}
                       onPress={() => toggleFascia(fascia)}
                     >
-                      <Text style={[styles.fasciaText, selezionata && styles.fasciaTextSelected, (occupata || passata) && styles.fasciaTextDisabilitata]}>
-                        {occupata ? '🔒 ' : passata ? '🕐 ' : ''}{numArabo(fascia, lang)}
+                      <Text style={[styles.fasciaText, selezionata && styles.fasciaTextSelected, occupata && styles.fasciaTextOccupata, passata && styles.fasciaTextDisabilitata]}>
+                        {numArabo(fascia, lang)}
                       </Text>
+                      {(occupata || passata) && (
+                        <Text style={[styles.fasciaNota, occupata && styles.fasciaTextOccupata]}>
+                          {occupata ? (lang === 'ar' ? 'محجوزة' : 'Occupata') : (lang === 'ar' ? 'انتهت' : 'Passata')}
+                        </Text>
+                      )}
                     </TouchableOpacity>
                   );
                 })}
-              </View>
-
-              <View style={{ flexDirection: 'row', gap: 16, marginBottom: 14, flexWrap: 'wrap' }}>
-                <Text style={styles.infoTextSmall}>🔒 {lang === 'ar' ? 'محجوزة من مستخدم آخر' : 'Occupata da un altro utente'}</Text>
-                <Text style={styles.infoTextSmall}>🕐 {lang === 'ar' ? 'الوقت قد مضى' : 'Orario già passato'}</Text>
               </View>
 
               <Text style={styles.label}>{t('motivoUso', lang)}</Text>
@@ -6761,8 +6740,10 @@ export default function App() {
             </ScrollView>
 
             <View style={styles.modalFooterFixed}>
-              <TouchableOpacity disabled={invioPrenotazione} accessibilityRole="button" style={styles.primaryButton} onPress={inviaPrenotazione}>
-                {invioPrenotazione ? <ActivityIndicator color={colors.primaryText} /> : <Text style={styles.buttonText}>{t('confermaPrenotazione', lang)}</Text>}
+              <TouchableOpacity disabled={invioPrenotazione || fasceSelezionate.length === 0} accessibilityRole="button" style={[styles.primaryButton, fasceSelezionate.length === 0 && styles.primaryButtonSpento]} onPress={inviaPrenotazione}>
+                {invioPrenotazione ? <ActivityIndicator color={colors.primaryText} /> : fasceSelezionate.length === 0
+                  ? <Text style={[styles.buttonText, { color: colors.textMain }]}>{lang === 'ar' ? 'اختر وقتًا' : 'Scegli un orario'}</Text>
+                  : <Text style={styles.buttonText}>{t('confermaPrenotazione', lang)}</Text>}
               </TouchableOpacity>
             </View>
           </View>

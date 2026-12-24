@@ -398,7 +398,7 @@ export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
 const getStyles = (colors: Record<string, string>) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.bg },
-    contenutoWrap: { maxWidth: 520, width: '100%', alignSelf: 'center' },
+    contenutoWrap: { maxWidth: 868, width: '100%', alignSelf: 'center' },
     titolo: { fontSize: 20, fontWeight: '700', color: colors.textMain, marginBottom: 14 },
     bannerOggi: {
       flexDirection: 'row',

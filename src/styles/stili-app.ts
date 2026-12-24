@@ -152,6 +152,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     alignItems: 'center',
     ...softShadow(colors, 0.18, 6, 3),
   },
+  primaryButtonSpento: { backgroundColor: colors.border, shadowOpacity: 0, elevation: 0 },
   buttonText: {
     color: colors.primaryText,
     fontWeight: '700',
@@ -180,8 +181,8 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: 16,
-    paddingTop: 14,
-    paddingVertical: Platform.OS === 'web' ? 20 : 14,
+    paddingTop: Platform.OS === 'web' ? 10 : 14,
+    paddingVertical: Platform.OS === 'web' ? 10 : 14,
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderColor: colors.border,
@@ -341,7 +342,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
   bodyContent: {
     padding: 16,
     paddingBottom: 48,
-    maxWidth: 820,
+    maxWidth: 900,
     width: '100%',
     alignSelf: 'center',
   },
@@ -398,13 +399,13 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     marginBottom: 16,
-    maxWidth: 720,
+    maxWidth: '100%',
     width: '100%',
     ...softShadow(colors, 0.05, 6, 2),
   },
-  settingsCardNarrow: { maxWidth: 720 },
+  settingsCardNarrow: { maxWidth: '100%' },
   // Solo Web: allarga la card "Gestione Classi" così la griglia sotto usa lo spazio libero
-  settingsCardClassiWideWeb: { maxWidth: 800 },
+  settingsCardClassiWideWeb: { maxWidth: '100%' },
   settingsCardTitle: {
     color: colors.textMain,
     fontSize: 15,
@@ -427,7 +428,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
   },
   settingsMenuGroup: {
     marginBottom: 10,
-    maxWidth: 720,
+    maxWidth: '100%',
     width: '100%',
     alignSelf: isRTL ? 'flex-end' : 'flex-start',
   },
@@ -461,8 +462,8 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     marginTop: 10,
   },
   settingsMenuList: Platform.OS === 'web'
-    ? { flexDirection: 'row', flexWrap: 'wrap', gap: 12, rowGap: 12, maxWidth: 820, width: '100%', alignSelf: isRTL ? 'flex-end' : 'flex-start' }
-    : { gap: 10, maxWidth: 720, width: '100%', alignSelf: isRTL ? 'flex-end' : 'flex-start' },
+    ? { flexDirection: 'row', flexWrap: 'wrap', gap: 12, rowGap: 12, width: '100%', alignSelf: isRTL ? 'flex-end' : 'flex-start' }
+    : { gap: 10, maxWidth: '100%', width: '100%', alignSelf: isRTL ? 'flex-end' : 'flex-start' },
   settingsMenuItem: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -511,7 +512,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     flexDirection: 'column',
     alignItems: 'stretch',
     justifyContent: 'flex-start',
-    maxWidth: 720,
+    maxWidth: '100%',
     width: '100%',
     ...softShadow(colors, 0.05, 6, 2),
   },
@@ -806,15 +807,9 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     backgroundColor: colors.primary,
     borderColor: colors.primary,
   },
-  fasciaOccupata: {
-    backgroundColor: colors.border,
-    opacity: 0.5,
-  },
-  fasciaPassata: {
-    backgroundColor: colors.surfaceAlt,
-    opacity: 0.35,
-    borderStyle: 'dashed',
-  },
+  fasciaOccupata: { backgroundColor: 'transparent', borderColor: colors.danger },
+  fasciaPassata: { backgroundColor: 'transparent', borderStyle: 'dashed' },
+  fasciaNota: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
   fasciaText: {
     color: colors.textMain,
     fontSize: Platform.OS === 'web' ? 15 : 13,
@@ -824,38 +819,10 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     color: colors.primaryText,
     fontWeight: '700',
   },
-  fasciaTextDisabilitata: {
-    color: colors.textMuted,
-  },
+  fasciaTextDisabilitata: { color: colors.textMuted, textDecorationLine: 'line-through' },
+  fasciaTextOccupata: { color: colors.danger },
 
   // ---- Calendar / Grid giorni ----
-  dayGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 20,
-    justifyContent: Platform.OS === 'android' ? 'center' : 'flex-start',
-  },
-  dayButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  dayButtonFree: { backgroundColor: colors.success },
-  dayButtonBusy: { backgroundColor: colors.danger },
-  dayButtonPast: { backgroundColor: colors.surface, opacity: 0.4 },
-  dayButtonPending: { backgroundColor: colors.warning },
-  dayButtonText: {
-    color: colors.testoSuStato,
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  dayButtonTextPast: { color: colors.textMuted },
-  dayButtonTextPending: { color: colors.warningText },
   dayLegendDot: {
     width: 10,
     height: 10,
@@ -887,7 +854,8 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     maxWidth: Platform.OS === 'web' ? 560 : 500,
   },
   modalHeaderFixed: {
-    flexDirection: 'row',
+    // Sul sito le finestre stanno fuori dal contenitore RTL: in arabo la ✕ va messa a sinistra a mano.
+    flexDirection: isRTL && Platform.OS === 'web' ? 'row-reverse' : 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 14,
@@ -907,6 +875,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     fontSize: Platform.OS === 'web' ? 19 : 18,
   },
   modalBodyScrollable: {
+    paddingEnd: Platform.OS === 'web' ? 12 : 0,
     flexGrow: 0,
     flexShrink: 1,
   },

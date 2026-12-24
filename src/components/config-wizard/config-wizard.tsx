@@ -108,7 +108,7 @@ export default function ConfigWizard(props: ConfigWizardProps) {
 const getStyles = (colors: Record<string, string>) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: 'transparent' },
-    formWrap: { maxWidth: 560, width: '100%', alignSelf: 'center' },
+    formWrap: { maxWidth: 900, width: '100%', alignSelf: 'center' },
     titolo: { fontSize: 22, fontWeight: '700', color: colors.textMain, marginBottom: 6 },
     sottotitolo: { color: colors.textMuted, fontSize: 13, marginBottom: 18, lineHeight: 18 },
     indicatorRow: { flexDirection: 'row', gap: 6, marginBottom: 10 },

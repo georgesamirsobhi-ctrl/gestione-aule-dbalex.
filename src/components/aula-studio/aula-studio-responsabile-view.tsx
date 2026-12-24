@@ -1811,7 +1811,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
 const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.bg },
-    contenutoWrap: { maxWidth: 940, width: '100%', alignSelf: 'center' },
+    contenutoWrap: { maxWidth: 868, width: '100%', alignSelf: 'center' },
     rigaTitolo: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
     titolo: { fontSize: 22, fontWeight: '700', color: colors.textMain },
     iconaTonda: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
