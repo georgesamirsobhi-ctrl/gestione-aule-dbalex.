@@ -15,14 +15,18 @@ export const getThemeColors = (isDark) => ({
   surfaceAlt: isDark ? '#242F42' : '#F2F0EA',
   border: isDark ? '#3C4A63' : '#DFDCD2',
   textMain: isDark ? '#F5F7FA' : '#2B2A24',
-  textMuted: isDark ? '#98A6BA' : '#7A776E',
+  textMuted: isDark ? '#98A6BA' : '#66635A',
   textSub: isDark ? '#CDD7E3' : '#423F38',
   primary: '#C9A227',
   primaryText: '#111827',
-  danger: isDark ? '#F87171' : '#C4453D',
-  success: isDark ? '#34D399' : '#3F8F63',
-  warning: isDark ? '#FBBF24' : '#C98A2E',
-  warningText: '#2B2A24',
+  danger: isDark ? '#F87171' : '#B0352D',
+  success: isDark ? '#34D399' : '#2B7049',
+  warning: isDark ? '#FBBF24' : '#875708',
+  warningText: isDark ? '#2B2A24' : '#FFFFFF',
+  // Oro leggibile come TESTO (l'oro pieno su sfondo chiaro ha contrasto 2,3: serve almeno 4,5).
+  accento: isDark ? '#C9A227' : '#7A5D0A',
+  // Testo sopra verde, rosso e giallo pieni.
+  testoSuStato: isDark ? '#0F172A' : '#FFFFFF',
   moveBtn: isDark ? '#3F4D67' : '#D6D3C8',
   altRow: isDark ? '#1A2434' : '#EFEDE6',
   overlay: isDark ? 'rgba(15,21,33,0.75)' : 'rgba(40,40,36,0.40)',
@@ -61,6 +65,10 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     opacity: colors.watermarkOpacity,
   },
   authBackground: { flex: 1, width: '100%' },
+  // Riquadro dietro al modulo: i testi restano leggibili sopra la foto.
+  authPannello: Platform.OS === 'web'
+    ? { backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border, padding: 20 }
+    : {},
   authWatermarkWrap: {
     // MODIFICATO: era centrato a schermo intero (alignItems/justifyContent:
     // 'center'), il che lo faceva finire esattamente dietro ai campi
@@ -93,15 +101,15 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
   authCenter: {
     flexGrow: 1,
     justifyContent: 'center',
-    paddingHorizontal: 24,
-    paddingTop: Platform.OS === 'web' ? 56 : 16,
-    paddingBottom: Platform.OS === 'android' ? 40 : 90,
-    maxWidth: 400,
+    paddingHorizontal: Platform.OS === 'web' ? 16 : 24,
+    paddingTop: 16,
+    paddingBottom: 40,
+    maxWidth: 420,
     alignSelf: 'center',
     width: '100%',
   },
   forgotPasswordText: {
-    color: colors.primary,
+    color: colors.accento,
     fontSize: 13,
     fontWeight: '600',
   },
@@ -208,7 +216,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     marginTop: 6,
   },
   roleGold: {
-    color: colors.primary,
+    color: colors.accento,
     fontWeight: '700',
     fontFamily: FONT_FAMILY,
   },
@@ -235,7 +243,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     top: -4,
     right: -4,
     backgroundColor: colors.danger,
-    borderRadius: 11,
+    borderRadius: 12,
     minWidth: 20,
     height: 20,
     alignItems: 'center',
@@ -243,13 +251,13 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     paddingHorizontal: 4,
   },
   notificaBadgeText: {
-    color: '#FFFFFF',
+    color: colors.testoSuStato,
     fontWeight: '700',
-    fontSize: 11,
+    fontSize: 12,
   },
   langTextHeader: {
-    color: colors.primary,
-    fontSize: 17,
+    color: colors.accento,
+    fontSize: 16,
     fontWeight: '700',
   },
 
@@ -270,7 +278,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     fontSize: 15,
   },
   navActive: {
-    color: colors.primary,
+    color: colors.accento,
     fontWeight: '700',
     borderBottomWidth: 2,
     borderColor: colors.primary,
@@ -293,16 +301,14 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     gap: 3,
     paddingVertical: 4,
   },
-  bottomTabIcon: { fontSize: 20, opacity: 0.55 },
-  bottomTabIconActive: { opacity: 1 },
-  bottomTabLabel: {
+    bottomTabLabel: {
     color: colors.textMuted,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '500',
     fontFamily: FONT_FAMILY,
   },
   bottomTabLabelActive: {
-    color: colors.primary,
+    color: colors.accento,
     fontWeight: '700',
   },
 
@@ -356,7 +362,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
   },
   sectionHeaderTitle: {
     color: colors.textMain,
-    fontSize: 19,
+    fontSize: 18,
     fontWeight: '700',
   },
   aulaCard: {
@@ -406,7 +412,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     marginBottom: 12,
   },
   notificheGruppoTitolo: {
-    color: colors.primary,
+    color: colors.accento,
     fontSize: 13,
     fontWeight: '700',
     marginTop: 12,
@@ -439,7 +445,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     ...softShadow(colors, 0.05, 6, 2),
   },
   settingsMenuGroupTitolo: {
-    color: colors.primary,
+    color: colors.accento,
     fontSize: 13,
     fontWeight: '700',
     textTransform: 'uppercase',
@@ -447,7 +453,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     textAlign: isRTL ? 'right' : 'left',
   },
   settingsMenuGroupChevron: {
-    color: colors.primary,
+    color: colors.accento,
     fontSize: 20,
     fontWeight: '700',
   },
@@ -488,7 +494,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     textAlign: isRTL ? 'right' : 'left',
   },
   settingsMenuItemChevron: {
-    color: colors.primary,
+    color: colors.accento,
     fontSize: 20,
     fontWeight: '700',
     flexShrink: 0,
@@ -631,7 +637,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     paddingHorizontal: 7,
   },
   statoBadgeText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
     color: '#F8FAFC',
   },
@@ -756,8 +762,8 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     paddingVertical: 2,
   },
   permessoBadgeOverrideText: {
-    color: colors.primary,
-    fontSize: 10,
+    color: colors.accento,
+    fontSize: 12,
     fontWeight: '700',
   },
   legendaRow: {
@@ -775,7 +781,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
   legendaDot: {
     width: 8,
     height: 8,
-    borderRadius: 4,
+    borderRadius: 6,
   },
 
   // ---- Fasce orarie ----
@@ -844,7 +850,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
   dayButtonPast: { backgroundColor: colors.surface, opacity: 0.4 },
   dayButtonPending: { backgroundColor: colors.warning },
   dayButtonText: {
-    color: '#FFFFFF',
+    color: colors.testoSuStato,
     fontWeight: '700',
     fontSize: 14,
   },
@@ -853,7 +859,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
   dayLegendDot: {
     width: 10,
     height: 10,
-    borderRadius: 5,
+    borderRadius: 6,
   },
 
   // ---- Modali ----
@@ -1043,7 +1049,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     fontWeight: '700',
   },
   calRowMia: {
-    color: colors.primary,
+    color: colors.accento,
     fontWeight: '700',
   },
   calRowOccupata: {
@@ -1108,7 +1114,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     gap: 8,
   },
   diarioAutore: {
-    color: colors.primary,
+    color: colors.accento,
     fontWeight: '700',
     fontSize: 12,
   },
@@ -1119,12 +1125,12 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
   diarioPallino: {
     width: 8,
     height: 8,
-    borderRadius: 4,
+    borderRadius: 6,
     backgroundColor: colors.primary,
   },
   diarioTimestamp: {
     color: colors.textMuted,
-    fontSize: 11,
+    fontSize: 12,
   },
   diarioTesto: {
     color: colors.textSub,
@@ -1314,9 +1320,9 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     paddingHorizontal: 5,
   },
   specialiButtonBadgeText: {
-    color: '#FFFFFF',
+    color: colors.testoSuStato,
     fontWeight: '700',
-    fontSize: 11,
+    fontSize: 12,
   },
 
   // ---- Link "Indietro" ----
@@ -1328,7 +1334,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     alignSelf: 'flex-start',
   },
   backLinkText: {
-    color: colors.primary,
+    color: colors.accento,
     fontWeight: '700',
     fontSize: 14,
   },
@@ -1375,8 +1381,8 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     margin: 4,
   },
   excelDeleteText: {
-    color: '#FFF',
-    fontSize: 11,
+    color: colors.testoSuStato,
+    fontSize: 12,
     fontWeight: '700',
   },
 
@@ -1426,7 +1432,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     marginBottom: 12,
   },
   datePickerButtonText: {
-    color: colors.primary,
+    color: colors.accento,
     fontSize: 15,
   },
 
@@ -1456,7 +1462,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     marginBottom: 12,
   },
   addFieldBtnText: {
-    color: colors.primary,
+    color: colors.accento,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -1490,7 +1496,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
   },
   infoTextSmall: {
     color: colors.textMuted,
-    fontSize: 11,
+    fontSize: 12,
   },
   blockedText: {
     color: colors.danger,
@@ -1503,8 +1509,8 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
 
   // ---- App name ----
   appName: {
-    color: colors.primary,
-    fontSize: 17,
+    color: colors.accento,
+    fontSize: 16,
     fontWeight: '700',
     textAlign: 'center',
     marginTop: 6,
@@ -1512,7 +1518,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     letterSpacing: 0.5,
   },
   appNameSmall: {
-    color: colors.primary,
+    color: colors.accento,
     fontSize: Platform.OS === 'web' ? 17 : 12,
     fontWeight: '700',
     letterSpacing: 0.5,
@@ -1567,7 +1573,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     justifyContent: 'center',
   },
   utentiAzioneDeleteBtnText: {
-    color: '#FFFFFF',
+    color: colors.testoSuStato,
     fontSize: 18,
     fontWeight: '700',
     lineHeight: 20,
@@ -1632,7 +1638,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
   },
   classeCardBtnModificaText: {
     color: colors.textMain,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
   classeCardBtnRimuovi: {
@@ -1644,7 +1650,7 @@ export const getDynamicStyles = (colors: any, isRTL: any) => StyleSheet.create({
     justifyContent: 'center',
   },
   classeCardBtnRimuoviText: {
-    color: '#FFFFFF',
+    color: colors.testoSuStato,
     fontSize: 13,
     fontWeight: '700',
   },

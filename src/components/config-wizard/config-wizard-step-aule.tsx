@@ -193,7 +193,7 @@ export default function ConfigWizardStepAule(props: ConfigWizardSharedProps) {
     <View>
       <View style={styles.rigaTab}>
         {tabs.map((tb) => (
-          <TouchableOpacity key={tb.key} style={[styles.tab, tabAttiva === tb.key && styles.tabAttiva]} onPress={() => setTabAttiva(tb.key)}>
+          <TouchableOpacity accessibilityRole="button" key={tb.key} style={[styles.tab, tabAttiva === tb.key && styles.tabAttiva]} onPress={() => setTabAttiva(tb.key)}>
             <Text style={[styles.tabText, tabAttiva === tb.key && styles.tabTextAttiva]}>
               {tb.tipo === 'generale' ? (lang === 'ar' && tb.sezione.nomeAr ? tb.sezione.nomeAr : tb.sezione.nome) : tb.titolo}
             </Text>
@@ -203,7 +203,7 @@ export default function ConfigWizardStepAule(props: ConfigWizardSharedProps) {
 
       {tab?.tipo === 'generale' && (
         <View>
-          <TouchableOpacity style={styles.bottoneAggiungi} onPress={apriNuova}>
+          <TouchableOpacity accessibilityRole="button" style={styles.bottoneAggiungi} onPress={apriNuova}>
             <Text style={styles.bottoneAggiungiText}>{t('aggiungiAula', lang)}</Text>
           </TouchableOpacity>
           {aule
@@ -216,16 +216,16 @@ export default function ConfigWizardStepAule(props: ConfigWizardSharedProps) {
                   <Text style={styles.rigaDettaglio}>{t('capienza', lang)}: {a.capienza}</Text>
                 </View>
                 <View style={styles.rigaAzioni}>
-                  <TouchableOpacity style={styles.iconBtn} onPress={() => spostaGenerale(tab.sezione, a.id, 'su')} disabled={idx === 0}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'نقل لأعلى' : 'Sposta su'} style={styles.iconBtn} onPress={() => spostaGenerale(tab.sezione, a.id, 'su')} disabled={idx === 0}>
                     <Text style={styles.iconBtnText}>▲</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.iconBtn} onPress={() => spostaGenerale(tab.sezione, a.id, 'giu')} disabled={idx === arr.length - 1}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'نقل لأسفل' : 'Sposta giù'} style={styles.iconBtn} onPress={() => spostaGenerale(tab.sezione, a.id, 'giu')} disabled={idx === arr.length - 1}>
                     <Text style={styles.iconBtnText}>▼</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.iconBtn} onPress={() => apriModificaGenerale(a)}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.iconBtn} onPress={() => apriModificaGenerale(a)}>
                     <Text style={styles.iconBtnText}>{t('modifica', lang)}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.iconBtn} onPress={() => eliminaGenerale(a)}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.iconBtn} onPress={() => eliminaGenerale(a)}>
                     <Text style={styles.iconBtnTextRimuovi}>{t('elimina', lang)}</Text>
                   </TouchableOpacity>
                 </View>
@@ -236,7 +236,7 @@ export default function ConfigWizardStepAule(props: ConfigWizardSharedProps) {
 
       {tab?.tipo === 'aulaStudio' && (
         <View>
-          <TouchableOpacity style={styles.bottoneAggiungi} onPress={apriNuova}>
+          <TouchableOpacity accessibilityRole="button" style={styles.bottoneAggiungi} onPress={apriNuova}>
             <Text style={styles.bottoneAggiungiText}>{t('aggiungiAula', lang)}</Text>
           </TouchableOpacity>
           {auleStudio
@@ -248,17 +248,17 @@ export default function ConfigWizardStepAule(props: ConfigWizardSharedProps) {
                   <Text style={styles.rigaDettaglio}>{t('aulaStudioPostiTotali', lang)}: {configPerAula[a.id]?.posti ?? AULA_STUDIO_CONFIG_DEFAULT.posti}</Text>
                 </View>
                 <View style={styles.rigaAzioni}>
-                  <TouchableOpacity style={styles.iconBtn} onPress={() => spostaAulaStudioAula(db, arr, a.id, 'su')} disabled={idx === 0}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'نقل لأعلى' : 'Sposta su'} style={styles.iconBtn} onPress={() => spostaAulaStudioAula(db, arr, a.id, 'su')} disabled={idx === 0}>
                     <Text style={styles.iconBtnText}>▲</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.iconBtn} onPress={() => spostaAulaStudioAula(db, arr, a.id, 'giu')} disabled={idx === arr.length - 1}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'نقل لأسفل' : 'Sposta giù'} style={styles.iconBtn} onPress={() => spostaAulaStudioAula(db, arr, a.id, 'giu')} disabled={idx === arr.length - 1}>
                     <Text style={styles.iconBtnText}>▼</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.iconBtn} onPress={() => apriModificaAulaStudio(a)}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.iconBtn} onPress={() => apriModificaAulaStudio(a)}>
                     <Text style={styles.iconBtnText}>{t('modifica', lang)}</Text>
                   </TouchableOpacity>
                   {puoEliminareAuleStudio && (
-                    <TouchableOpacity style={styles.iconBtn} onPress={() => eliminaAulaStudio(a)}>
+                    <TouchableOpacity accessibilityRole="button" style={styles.iconBtn} onPress={() => eliminaAulaStudio(a)}>
                       <Text style={styles.iconBtnTextRimuovi}>{t('elimina', lang)}</Text>
                     </TouchableOpacity>
                   )}
@@ -273,9 +273,9 @@ export default function ConfigWizardStepAule(props: ConfigWizardSharedProps) {
           <Text style={styles.formTitolo}>
             {modaleAperto.modo === 'nuova' ? t('aggiungiAula', lang) : t('modifica', lang)}
           </Text>
-          <TextInput style={styles.input} placeholder={t('nomeAula', lang)} placeholderTextColor={colors.placeholder} value={formNome} onChangeText={setFormNome} />
+          <TextInput accessibilityLabel={t('nomeAula', lang)} style={styles.input} placeholder={t('nomeAula', lang)} placeholderTextColor={colors.placeholder} value={formNome} onChangeText={setFormNome} />
           <View style={{ height: 8 }} />
-          <TextInput
+          <TextInput accessibilityLabel={t('wizardConfigNomeArPlaceholder', lang)}
             style={[styles.input, { textAlign: 'right' }]}
             placeholder={t('wizardConfigNomeArPlaceholder', lang)}
             placeholderTextColor={colors.placeholder}
@@ -283,7 +283,7 @@ export default function ConfigWizardStepAule(props: ConfigWizardSharedProps) {
             onChangeText={setFormNomeAr}
           />
           <View style={{ height: 8 }} />
-          <TextInput
+          <TextInput accessibilityLabel={tab.tipo === 'aulaStudio' ? t('aulaStudioPostiTotali', lang) : t('capienza', lang)}
             style={styles.input}
             placeholder={tab.tipo === 'aulaStudio' ? t('aulaStudioPostiTotali', lang) : t('capienza', lang)}
             placeholderTextColor={colors.placeholder}
@@ -292,13 +292,13 @@ export default function ConfigWizardStepAule(props: ConfigWizardSharedProps) {
             onChangeText={setFormCapienza}
           />
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.bottonePrimarioPiccolo}
               onPress={() => (tab.tipo === 'generale' ? salvaGenerale(tab.sezione) : salvaAulaStudio(tab.tipoScuola))}
             >
               <Text style={styles.bottonePrimarioText}>{t('salva', lang) || 'Salva'}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.bottoneAnnullaPiccolo} onPress={chiudiModale}>
+            <TouchableOpacity accessibilityRole="button" style={styles.bottoneAnnullaPiccolo} onPress={chiudiModale}>
               <Text style={styles.bottoneAnnullaText}>{t('annulla', lang)}</Text>
             </TouchableOpacity>
           </View>

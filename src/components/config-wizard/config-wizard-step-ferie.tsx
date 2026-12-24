@@ -72,7 +72,7 @@ export default function ConfigWizardStepFerie(props: ConfigWizardSharedProps) {
 
       <AulaStudioFerieEditor ferieExtra={ferieExtra} onChange={setFerieExtra} colors={colors} t={t} lang={lang} />
 
-      <TouchableOpacity style={[styles.bottonePrimario, salvando && { opacity: 0.6 }]} onPress={salva} disabled={salvando}>
+      <TouchableOpacity accessibilityRole="button" style={[styles.bottonePrimario, salvando && { opacity: 0.6 }]} onPress={salva} disabled={salvando}>
         <Text style={styles.bottonePrimarioText}>{t('salva', lang) || 'Salva'}</Text>
       </TouchableOpacity>
     </View>

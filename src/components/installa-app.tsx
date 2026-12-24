@@ -94,7 +94,7 @@ function FinestraInstalla({ visibile, chiudi, lang, apkUrl, soloIphone }: { visi
                 <PassiIphone lang={lang} conQr={!soloIphone} />
               </View>
             </View>
-            <TouchableOpacity style={stili.chiudi} onPress={chiudi}>
+            <TouchableOpacity accessibilityRole="button" style={stili.chiudi} onPress={chiudi}>
               <Text style={stili.chiudiTesto}>{ar ? 'إغلاق' : 'Chiudi'}</Text>
             </TouchableOpacity>
           </ScrollView>
@@ -117,12 +117,12 @@ export function RiquadroInstallaApp({ lang, colors, apkUrl }: { lang: Lingua; co
   }[dispositivo];
   return (
     <>
-      <TouchableOpacity
+      <TouchableOpacity accessibilityRole="button"
         style={[stili.riquadro, { backgroundColor: colors.surfaceAlt, borderColor: colors.primary }]}
         onPress={() => (dispositivo === 'android' ? Linking.openURL(apkUrl) : setAperta(true))}
       >
         <Text style={[stili.riquadroTitolo, { color: colors.textMuted }]}>{testi[0]}</Text>
-        <Text style={[stili.riquadroPulsante, { color: colors.primary }]}>{testi[1]}</Text>
+        <Text style={[stili.riquadroPulsante, { color: colors.accento }]}>{testi[1]}</Text>
       </TouchableOpacity>
       <FinestraInstalla visibile={aperta} chiudi={() => setAperta(false)} lang={lang} apkUrl={apkUrl} soloIphone={dispositivo === 'iphone'} />
     </>
@@ -152,13 +152,13 @@ export function StrisciaIphone({ lang, colors, apkUrl }: { lang: Lingua; colors:
   };
   return (
     <View style={[stili.striscia, { backgroundColor: colors.surfaceAlt, borderColor: colors.primary }]}>
-      <TouchableOpacity style={stili.strisciaTocco} onPress={() => setAperta(true)}>
+      <TouchableOpacity accessibilityRole="button" style={stili.strisciaTocco} onPress={() => setAperta(true)}>
         <Text style={[stili.strisciaTesto, { color: colors.textMain, textAlign: ar ? 'right' : 'left' }]}>
           {ar ? 'أضف DB ALEX إلى الشاشة الرئيسية للآيفون' : "Aggiungi DB ALEX alla schermata Home dell'iPhone"}{' '}
-          <Text style={{ color: colors.primary, fontWeight: '700' }}>{ar ? 'كيف؟' : 'Come si fa'}</Text>
+          <Text style={{ color: colors.accento, fontWeight: '700' }}>{ar ? 'كيف؟' : 'Come si fa'}</Text>
         </Text>
       </TouchableOpacity>
-      <TouchableOpacity style={stili.strisciaChiudi} onPress={chiudiPerSempre} accessibilityLabel={ar ? 'إغلاق' : 'Chiudi'}>
+      <TouchableOpacity accessibilityRole="button" style={stili.strisciaChiudi} onPress={chiudiPerSempre} accessibilityLabel={ar ? 'إغلاق' : 'Chiudi'}>
         <Text style={{ color: colors.textMuted, fontSize: 16 }}>✕</Text>
       </TouchableOpacity>
       <FinestraInstalla visibile={aperta} chiudi={() => setAperta(false)} lang={lang} apkUrl={apkUrl} soloIphone />
@@ -188,7 +188,7 @@ const stili = StyleSheet.create({
   passoTesto: { fontSize: 14, lineHeight: 20, color: '#1A1A1A' },
   passoNota: { fontSize: 12, lineHeight: 18, color: '#666666' },
   simbolo: { width: 26, height: 30, alignItems: 'center' },
-  simboloQuadro: { position: 'absolute', bottom: 2, width: 20, height: 18, borderWidth: 2, borderColor: BLU_SAFARI, borderRadius: 4 },
+  simboloQuadro: { position: 'absolute', bottom: 2, width: 20, height: 18, borderWidth: 2, borderColor: BLU_SAFARI, borderRadius: 6 },
   simboloSfondo: { position: 'absolute', top: 9, width: 8, height: 4, backgroundColor: '#FFFFFF' },
   simboloAsta: { position: 'absolute', top: 3, width: 2, height: 17, backgroundColor: BLU_SAFARI },
   simboloPunta: { position: 'absolute', top: 3, width: 8, height: 8, borderTopWidth: 2, borderLeftWidth: 2, borderColor: BLU_SAFARI, transform: [{ rotate: '45deg' }] },

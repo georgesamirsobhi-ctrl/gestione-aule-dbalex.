@@ -217,7 +217,7 @@ export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
   if (appelloAperto) {
     return (
       <View style={{ flex: 1 }}>
-        <TouchableOpacity style={styles.bottoneChiudiAppello} onPress={() => setAppelloAperto(null)}>
+        <TouchableOpacity accessibilityRole="button" style={styles.bottoneChiudiAppello} onPress={() => setAppelloAperto(null)}>
           <Text style={styles.bottoneChiudiAppelloText}>{`‹ ${lang === 'ar' ? 'رجوع' : 'Indietro'}`}</Text>
         </TouchableOpacity>
         <AulaStudioResponsabileView {...props} restrizione={appelloAperto} />
@@ -242,7 +242,7 @@ export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
                 {nomeAulaStudio(aule.find((a) => a.id === turnoDiOggi.aulaId), lang) || turnoDiOggi.aulaNome}
               </Text>
             </View>
-            <TouchableOpacity style={styles.bottoneAppello} onPress={() => setAppelloAperto(turnoDiOggi)}>
+            <TouchableOpacity accessibilityRole="button" style={styles.bottoneAppello} onPress={() => setAppelloAperto(turnoDiOggi)}>
               <Text style={styles.bottoneAppelloText}>{lang === 'ar' ? 'الحضور ›' : 'Appello ›'}</Text>
             </TouchableOpacity>
           </View>
@@ -250,18 +250,18 @@ export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
 
         <View style={styles.rigaAule}>
           {aule.map((a) => (
-            <TouchableOpacity key={a.id} style={[styles.chipAula, aulaId === a.id && styles.chipAulaAttiva]} onPress={() => setAulaId(a.id)}>
+            <TouchableOpacity accessibilityRole="button" key={a.id} style={[styles.chipAula, aulaId === a.id && styles.chipAulaAttiva]} onPress={() => setAulaId(a.id)}>
               <Text style={[styles.chipAulaText, aulaId === a.id && styles.chipAulaTextAttiva]}>{nomeAulaStudio(a, lang)}</Text>
             </TouchableOpacity>
           ))}
         </View>
 
         <View style={styles.navSettimana}>
-          <TouchableOpacity style={styles.freccia} onPress={() => setSettimana((s) => spostaGiorno(s, -7))}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'السابق' : 'Precedente'} style={styles.freccia} onPress={() => setSettimana((s) => spostaGiorno(s, -7))}>
             <Text style={styles.frecciaText}>‹</Text>
           </TouchableOpacity>
           <Text style={styles.testoSettimana}>{numArabo(formattaSettimana(settimana, lang), lang)}</Text>
-          <TouchableOpacity style={styles.freccia} onPress={() => setSettimana((s) => spostaGiorno(s, 7))}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'التالي' : 'Successivo'} style={styles.freccia} onPress={() => setSettimana((s) => spostaGiorno(s, 7))}>
             <Text style={styles.frecciaText}>›</Text>
           </TouchableOpacity>
         </View>
@@ -274,8 +274,8 @@ export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
               <View style={styles.cellaOrario} />
               {giorniSettimana.map((g) => (
                 <View key={g} style={styles.cellaIntestazione}>
-                  <Text style={[styles.intestazioneGiorno, g === oggiIso() && { color: colors.primary }]}>{nomeGiornoBreve(g)}</Text>
-                  <Text style={[styles.intestazioneData, g === oggiIso() && { color: colors.primary }]}>{giornoMese(g)}</Text>
+                  <Text style={[styles.intestazioneGiorno, g === oggiIso() && { color: colors.accento }]}>{nomeGiornoBreve(g)}</Text>
+                  <Text style={[styles.intestazioneData, g === oggiIso() && { color: colors.accento }]}>{giornoMese(g)}</Text>
                 </View>
               ))}
             </View>
@@ -317,7 +317,7 @@ export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
                         ? colors.primary
                         : colors.textMuted;
                     return (
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         key={g}
                         style={[styles.cella, stile]}
                         disabled={stato.tipo === 'collega' || stato.tipo === 'passato'}
@@ -377,10 +377,10 @@ export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
               </Text>
             )}
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
-              <TouchableOpacity style={[styles.bottoneSecondario, { flex: 1 }]} onPress={() => setRichiestaDaConfermare(null)}>
+              <TouchableOpacity accessibilityRole="button" style={[styles.bottoneSecondario, { flex: 1 }]} onPress={() => setRichiestaDaConfermare(null)}>
                 <Text style={styles.bottoneSecondarioText}>{t('annulla', lang) || 'Annulla'}</Text>
               </TouchableOpacity>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.bottonePrimario, { flex: 1 }, invioInCorso && { opacity: 0.6 }]}
                 disabled={invioInCorso}
                 onPress={() => richiestaDaConfermare && inviaRichiesta(richiestaDaConfermare.data, richiestaDaConfermare.fascia)}
@@ -413,7 +413,7 @@ const getStyles = (colors: Record<string, string>) =>
     bannerOggiEtichetta: { color: colors.primaryText, fontSize: 12, opacity: 0.9 },
     bannerOggiTesto: { color: colors.primaryText, fontSize: 15, fontWeight: '700', marginTop: 2 },
     bottoneAppello: { backgroundColor: colors.surface, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 12 },
-    bottoneAppelloText: { color: colors.primary, fontWeight: '700' },
+    bottoneAppelloText: { color: colors.accento, fontWeight: '700' },
     rigaAule: { flexDirection: 'row', marginBottom: 12, flexWrap: 'wrap', gap: 8 },
     chipAula: { flexGrow: 1, alignItems: 'center', paddingVertical: 9, paddingHorizontal: 14, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
     chipAulaAttiva: { backgroundColor: colors.primary, borderColor: colors.primary },
@@ -426,27 +426,27 @@ const getStyles = (colors: Record<string, string>) =>
     griglia: { gap: 5 },
     rigaGriglia: { flexDirection: 'row', gap: 5, alignItems: 'stretch' },
     cellaOrario: { width: 46, justifyContent: 'center' },
-    testoOrario: { color: colors.textMuted, fontSize: 11, fontWeight: '600' },
+    testoOrario: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
     cellaIntestazione: { flex: 1, alignItems: 'center', paddingBottom: 2 },
-    intestazioneGiorno: { color: colors.textMuted, fontSize: 11, fontWeight: '700' },
-    intestazioneData: { color: colors.textMuted, fontSize: 10 },
+    intestazioneGiorno: { color: colors.textMuted, fontSize: 12, fontWeight: '700' },
+    intestazioneData: { color: colors.textMuted, fontSize: 12 },
     cella: { flex: 1, minHeight: 40, borderRadius: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
     cellaMia: { backgroundColor: colors.success },
     cellaAttesa: { backgroundColor: colors.warning },
     cellaCollega: { backgroundColor: colors.surfaceAlt },
     cellaLibera: { borderWidth: 1, borderStyle: 'dashed', borderColor: colors.primary, backgroundColor: colors.surface },
     cellaPassata: { backgroundColor: colors.surface, opacity: 0.45 },
-    testoCella: { fontSize: 11, fontWeight: '700' },
-    legenda: { color: colors.textMuted, fontSize: 11, marginTop: 10, marginBottom: 6 },
+    testoCella: { fontSize: 12, fontWeight: '700' },
+    legenda: { color: colors.textMuted, fontSize: 12, marginTop: 10, marginBottom: 6 },
     titoloSezione: { fontSize: 15, fontWeight: '700', color: colors.textMain, marginTop: 18, marginBottom: 8 },
     testoInfo: { color: colors.textMuted, fontSize: 13 },
     rigaProssimo: { flexDirection: 'row', alignItems: 'center', paddingVertical: 9, borderBottomWidth: 1, borderColor: colors.border, gap: 8 },
     rigaProssimoTesto: { color: colors.textMain, fontSize: 13, fontWeight: '600' },
-    rigaProssimoSub: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
+    rigaProssimoSub: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
     badgeStato: { borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4 },
-    badgeStatoText: { fontSize: 10, fontWeight: '700' },
+    badgeStatoText: { fontSize: 12, fontWeight: '700' },
     bottoneChiudiAppello: { padding: 16, paddingBottom: 0 },
-    bottoneChiudiAppelloText: { color: colors.primary, fontWeight: '700', fontSize: 14 },
+    bottoneChiudiAppelloText: { color: colors.accento, fontWeight: '700', fontSize: 14 },
     overlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'center', padding: 20 },
     boxConferma: {
       backgroundColor: colors.bg,

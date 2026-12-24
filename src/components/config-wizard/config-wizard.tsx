@@ -83,7 +83,7 @@ export default function ConfigWizard(props: ConfigWizardProps) {
         </View>
 
         <View style={styles.navRow}>
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={[styles.bottoneSecondario, isPrimo && styles.bottoneDisabilitato]}
             onPress={() => setIndice((i) => Math.max(0, i - 1))}
             disabled={isPrimo}
@@ -91,11 +91,11 @@ export default function ConfigWizard(props: ConfigWizardProps) {
             <Text style={styles.bottoneSecondarioText}>{t('wizardConfigIndietro', lang)}</Text>
           </TouchableOpacity>
           {isUltimo ? (
-            <TouchableOpacity style={styles.bottonePrimario} onPress={onChiudi}>
+            <TouchableOpacity accessibilityRole="button" style={styles.bottonePrimario} onPress={onChiudi}>
               <Text style={styles.bottonePrimarioText}>{t('wizardConfigFine', lang)}</Text>
             </TouchableOpacity>
           ) : (
-            <TouchableOpacity style={styles.bottonePrimario} onPress={() => setIndice((i) => Math.min(passi.length - 1, i + 1))}>
+            <TouchableOpacity accessibilityRole="button" style={styles.bottonePrimario} onPress={() => setIndice((i) => Math.min(passi.length - 1, i + 1))}>
               <Text style={styles.bottonePrimarioText}>{t('wizardConfigAvanti', lang)}</Text>
             </TouchableOpacity>
           )}
@@ -107,7 +107,7 @@ export default function ConfigWizard(props: ConfigWizardProps) {
 
 const getStyles = (colors: Record<string, string>) =>
   StyleSheet.create({
-    container: { flex: 1, backgroundColor: colors.bg },
+    container: { flex: 1, backgroundColor: 'transparent' },
     formWrap: { maxWidth: 560, width: '100%', alignSelf: 'center' },
     titolo: { fontSize: 22, fontWeight: '700', color: colors.textMain, marginBottom: 6 },
     sottotitolo: { color: colors.textMuted, fontSize: 13, marginBottom: 18, lineHeight: 18 },

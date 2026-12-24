@@ -50,7 +50,7 @@ function TendinaSemplice({
   const testo = etichette && indice >= 0 ? etichette[indice] : numArabo(valore, lang);
   return (
     <>
-      <TouchableOpacity style={styles.trigger} onPress={() => setAperto(true)}>
+      <TouchableOpacity accessibilityRole="button" style={styles.trigger} onPress={() => setAperto(true)}>
         <Text style={styles.triggerText}>{testo || '—'}</Text>
         <Text style={styles.triggerFreccia}>▼</Text>
       </TouchableOpacity>
@@ -59,7 +59,7 @@ function TendinaSemplice({
           <View style={styles.lista}>
             <ScrollView style={{ maxHeight: 320 }}>
               {opzioni.map((op, i) => (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   key={op}
                   style={[styles.opzione, valore === op && styles.opzioneAttiva]}
                   onPress={() => {
@@ -92,7 +92,7 @@ const getStylesTendina = (colors: Record<string, string>) =>
       backgroundColor: colors.surface,
     },
     triggerText: { color: colors.textMain, fontSize: 14 },
-    triggerFreccia: { color: colors.textMuted, fontSize: 11 },
+    triggerFreccia: { color: colors.textMuted, fontSize: 12 },
     overlay: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'center', padding: 20 },
     lista: { backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border, padding: 6, maxWidth: 260, width: '100%', alignSelf: 'center' },
     opzione: { paddingVertical: 10, paddingHorizontal: 12, borderRadius: 8 },
@@ -264,7 +264,7 @@ export default function AulaStudioImpostazioni(props: AulaStudioSharedProps) {
           {(ambitoRuolo === null || ambitoRuolo === 'medie') && (
             <View style={styles.rigaInterruttore}>
               <Text style={styles.rigaInterruttoreLabel}>{t('aulaStudioImpostazioniPrenotazioniMedie', lang)}</Text>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.interruttoreBtn, { backgroundColor: prenotazioniAttive.medie ? colors.success : colors.danger }]}
                 onPress={() => cambiaPrenotazioniAttive('medie', !prenotazioniAttive.medie)}
                 disabled={cambiandoPrenotazioni === 'medie'}
@@ -278,7 +278,7 @@ export default function AulaStudioImpostazioni(props: AulaStudioSharedProps) {
           {(ambitoRuolo === null || ambitoRuolo === 'ipi') && (
             <View style={styles.rigaInterruttore}>
               <Text style={styles.rigaInterruttoreLabel}>{t('aulaStudioImpostazioniPrenotazioniIpi', lang)}</Text>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.interruttoreBtn, { backgroundColor: prenotazioniAttive.ipi ? colors.success : colors.danger }]}
                 onPress={() => cambiaPrenotazioniAttive('ipi', !prenotazioniAttive.ipi)}
                 disabled={cambiandoPrenotazioni === 'ipi'}
@@ -293,7 +293,7 @@ export default function AulaStudioImpostazioni(props: AulaStudioSharedProps) {
 
         <View style={styles.rigaGestioneAuleHeader}>
           <Text style={styles.sezioneTitolo}>{lang === 'ar' ? 'القاعات' : 'Aule'}</Text>
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={[styles.editToggleBtn, { backgroundColor: modalitaModificaAule ? colors.success : colors.primary }]}
             onPress={() => setModalitaModificaAule((v) => !v)}
           >
@@ -310,31 +310,31 @@ export default function AulaStudioImpostazioni(props: AulaStudioSharedProps) {
                   <Text style={styles.rigaAulaGestioneTipo}>{a.tipoScuola === 'medie' ? (lang === 'ar' ? 'الإعدادية' : 'Medie') : lang === 'ar' ? 'المعهد الصناعي' : 'IPI'}</Text>
                 </View>
                 <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <TouchableOpacity style={styles.bottoneRimuovi} onPress={() => spostaAulaStudioAula(db, aule, a.id, 'su')} disabled={idx === 0}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'نقل لأعلى' : 'Sposta su'} style={styles.bottoneRimuovi} onPress={() => spostaAulaStudioAula(db, aule, a.id, 'su')} disabled={idx === 0}>
                     <Text style={styles.bottoneRimuoviTextNeutro}>▲</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.bottoneRimuovi} onPress={() => spostaAulaStudioAula(db, aule, a.id, 'giu')} disabled={idx === aule.length - 1}>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'نقل لأسفل' : 'Sposta giù'} style={styles.bottoneRimuovi} onPress={() => spostaAulaStudioAula(db, aule, a.id, 'giu')} disabled={idx === aule.length - 1}>
                     <Text style={styles.bottoneRimuoviTextNeutro}>▼</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.bottoneRimuovi} onPress={() => apriModificaAula(a)}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.bottoneRimuovi} onPress={() => apriModificaAula(a)}>
                     <Text style={styles.bottoneRimuoviTextNeutro}>{t('modifica', lang) || 'Modifica'}</Text>
                   </TouchableOpacity>
                   {puoEliminareAule && (
-                    <TouchableOpacity style={styles.bottoneRimuovi} onPress={() => eliminaAula(a)}>
+                    <TouchableOpacity accessibilityRole="button" style={styles.bottoneRimuovi} onPress={() => eliminaAula(a)}>
                       <Text style={styles.bottoneRimuoviText}>{t('elimina', lang) || 'Elimina'}</Text>
                     </TouchableOpacity>
                   )}
                 </View>
               </View>
             ))}
-            <TouchableOpacity style={styles.bottoneAggiungiRiga} onPress={apriNuovaAula}>
+            <TouchableOpacity accessibilityRole="button" style={styles.bottoneAggiungiRiga} onPress={apriNuovaAula}>
               <Text style={styles.bottoneAggiungiRigaText}>{lang === 'ar' ? '+ إضافة قاعة' : '+ Aggiungi aula'}</Text>
             </TouchableOpacity>
           </View>
         ) : (
           <View style={styles.rigaAule}>
             {aule.map((a) => (
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 key={a.id}
                 style={[styles.chipAula, aulaId === a.id && styles.chipAulaAttiva]}
                 onPress={() => setAulaId(a.id)}
@@ -352,26 +352,26 @@ export default function AulaStudioImpostazioni(props: AulaStudioSharedProps) {
               <Text style={styles.modaleTitoloAula}>
                 {modaleAulaAperta?.modo === 'nuova' ? (lang === 'ar' ? 'قاعة جديدة' : 'Nuova aula') : (lang === 'ar' ? 'تعديل القاعة' : 'Modifica aula')}
               </Text>
-              <TextInput style={styles.input} placeholder={lang === 'ar' ? 'الاسم (بالإيطالية)' : 'Nome (italiano)'} placeholderTextColor={colors.placeholder} value={formAulaNome} onChangeText={setFormAulaNome} />
+              <TextInput accessibilityLabel={lang === 'ar' ? 'الاسم (بالإيطالية)' : 'Nome (italiano)'} style={styles.input} placeholder={lang === 'ar' ? 'الاسم (بالإيطالية)' : 'Nome (italiano)'} placeholderTextColor={colors.placeholder} value={formAulaNome} onChangeText={setFormAulaNome} />
               <View style={{ height: 8 }} />
-              <TextInput style={[styles.input, { textAlign: 'right' }]} placeholder="الاسم (بالعربية)" placeholderTextColor={colors.placeholder} value={formAulaNomeAr} onChangeText={setFormAulaNomeAr} />
+              <TextInput accessibilityLabel="الاسم (بالعربية)" style={[styles.input, { textAlign: 'right' }]} placeholder="الاسم (بالعربية)" placeholderTextColor={colors.placeholder} value={formAulaNomeAr} onChangeText={setFormAulaNomeAr} />
               <View style={{ height: 12 }} />
               {/* Il tipo scuola si sceglie solo se il ruolo non è limitato a una scuola. */}
               {!ambitoRuolo && (
               <View style={{ flexDirection: 'row', gap: 8 }}>
-                <TouchableOpacity style={[styles.chipAula, { flex: 1, alignItems: 'center' }, formAulaTipo === 'medie' && styles.chipAulaAttiva]} onPress={() => setFormAulaTipo('medie')}>
+                <TouchableOpacity accessibilityRole="button" style={[styles.chipAula, { flex: 1, alignItems: 'center' }, formAulaTipo === 'medie' && styles.chipAulaAttiva]} onPress={() => setFormAulaTipo('medie')}>
                   <Text style={[styles.chipAulaText, formAulaTipo === 'medie' && styles.chipAulaTextAttiva]}>{lang === 'ar' ? 'الإعدادية' : 'Medie'}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={[styles.chipAula, { flex: 1, alignItems: 'center' }, formAulaTipo === 'ipi' && styles.chipAulaAttiva]} onPress={() => setFormAulaTipo('ipi')}>
+                <TouchableOpacity accessibilityRole="button" style={[styles.chipAula, { flex: 1, alignItems: 'center' }, formAulaTipo === 'ipi' && styles.chipAulaAttiva]} onPress={() => setFormAulaTipo('ipi')}>
                   <Text style={[styles.chipAulaText, formAulaTipo === 'ipi' && styles.chipAulaTextAttiva]}>{lang === 'ar' ? 'المعهد الصناعي' : 'IPI'}</Text>
                 </TouchableOpacity>
               </View>
               )}
               <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
-                <TouchableOpacity style={{ paddingVertical: 10, paddingHorizontal: 14 }} onPress={() => setModaleAulaAperta(null)}>
+                <TouchableOpacity accessibilityRole="button" style={{ paddingVertical: 10, paddingHorizontal: 14 }} onPress={() => setModaleAulaAperta(null)}>
                   <Text style={{ color: colors.textMuted, fontWeight: '600' }}>{t('annulla', lang) || 'Annulla'}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.bottonePrimarioPiccolo} onPress={salvaAula}>
+                <TouchableOpacity accessibilityRole="button" style={styles.bottonePrimarioPiccolo} onPress={salvaAula}>
                   <Text style={styles.bottonePrimarioText}>{t('salva', lang) || 'Salva'}</Text>
                 </TouchableOpacity>
               </View>
@@ -466,7 +466,7 @@ export default function AulaStudioImpostazioni(props: AulaStudioSharedProps) {
           </View>
         </View>
 
-        <TouchableOpacity style={[styles.bottonePrimario, salvando && { opacity: 0.6 }]} onPress={salva} disabled={salvando}>
+        <TouchableOpacity accessibilityRole="button" style={[styles.bottonePrimario, salvando && { opacity: 0.6 }]} onPress={salva} disabled={salvando}>
           <Text style={styles.bottonePrimarioText}>{t('salva', lang) || 'Salva'}</Text>
         </TouchableOpacity>
       </View>
@@ -492,7 +492,7 @@ const getStyles = (colors: Record<string, string>) =>
     bottoneRimuovi: { marginLeft: 8, width: 32, height: 32, borderRadius: 16, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
     bottoneRimuoviText: { color: colors.danger, fontWeight: '700' },
     bottoneAggiungiRiga: { alignSelf: 'flex-start', marginBottom: 8 },
-    bottoneAggiungiRigaText: { color: colors.primary, fontWeight: '600', textDecorationLine: 'underline' },
+    bottoneAggiungiRigaText: { color: colors.accento, fontWeight: '600', textDecorationLine: 'underline' },
     bottonePrimario: { backgroundColor: colors.primary, borderRadius: 12, paddingVertical: 14, alignItems: 'center', marginTop: 24, marginBottom: 40 },
     bottonePrimarioText: { color: colors.primaryText, fontWeight: '700', fontSize: 15 },
     rigaInterruttore: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6 },
@@ -504,7 +504,7 @@ const getStyles = (colors: Record<string, string>) =>
     editToggleBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
     rigaAulaGestione: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.border },
     rigaAulaGestioneNome: { color: colors.textMain, fontWeight: '600', fontSize: 13 },
-    rigaAulaGestioneTipo: { color: colors.textMuted, fontSize: 11, marginTop: 2 },
+    rigaAulaGestioneTipo: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
     bottoneRimuoviTextNeutro: { color: colors.textMain, fontWeight: '700', fontSize: 12 },
     overlayModaleAula: { flex: 1, backgroundColor: colors.overlay, alignItems: 'center', justifyContent: 'center', padding: 20 },
     modaleAulaBox: { backgroundColor: colors.surface, borderRadius: 16, padding: 18, width: '100%', maxWidth: 380 },

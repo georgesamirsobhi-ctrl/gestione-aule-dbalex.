@@ -59,3 +59,4 @@ gestione-aule-f9286-firebase-adminsdk-fbsvc-76600354d0.json
 .env*
 
 firestore-debug.log
+firebase-debug.log

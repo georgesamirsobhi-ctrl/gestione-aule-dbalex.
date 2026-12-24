@@ -1,3 +1,4 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import Constants from 'expo-constants';
@@ -57,6 +58,7 @@ import {
 import { salvaProfiloAulaStudio, useAulaStudioPrenotazioniAttive, salvaAulaStudioPrenotazioniAttive } from '@/components/aula-studio/aula-studio-data';
 import ConfigWizard from '@/components/config-wizard/config-wizard';
 import { BarraAggiornamentiApp, EditorVersioneApk } from '@/components/aggiornamenti-app';
+import { HomeRiepilogo } from '@/components/home-riepilogo';
 import { RiquadroInstallaApp, StrisciaIphone } from '@/components/installa-app';
 import { fasceOrarieAuleComeStringhe, useFasceOrarieAule } from '@/components/config-wizard/config-wizard-fasce-aule-data';
 import { useRegolePrenotazioneAule } from '@/components/config-wizard/config-wizard-regole-prenotazione-data';
@@ -351,12 +353,23 @@ export default function App() {
     AsyncStorage.setItem('linguaApp', lang).catch(() => {});
   }, [lang]);
   const [isDarkMode, setIsDarkMode] = useState(true);
+  // Il tema scelto resta ricordato sul dispositivo, come la lingua.
+  useEffect(() => {
+    AsyncStorage.getItem('temaApp').then((tema) => { if (tema === 'chiaro') setIsDarkMode(false); }).catch(() => {});
+  }, []);
+  const cambiaTema = () => {
+    AsyncStorage.setItem('temaApp', isDarkMode ? 'chiaro' : 'scuro').catch(() => {});
+    setIsDarkMode(!isDarkMode);
+  };
   const [utentePermessiTarget, setUtentePermessiTarget] = useState<any>(null);
   const [permessiModifica, setPermessiModifica] = useState<Record<string, any>>({});
   const isRTL = lang === 'ar';
 
   const insets = useSafeAreaInsets();
   const { width: winWidth } = useWindowDimensions();
+  // Telefono (app Android oppure sito su schermo stretto): menu in basso e testata compatta.
+  const schermoStretto = Platform.OS === 'android' || winWidth < 700;
+  const sitoSuTelefono = Platform.OS === 'web' && schermoStretto;
   const watermarkSize = Math.min(560, Math.max(220, winWidth * 0.68));
   const watermarkOffset = -(watermarkSize * (160 / 560));
   // Offset verticale ridotto rispetto a quello orizzontale: alza il logo così se ne vede di più
@@ -415,8 +428,13 @@ export default function App() {
   // inviaPrenotazione), che finisce in Gestione Prenotazioni → ★ Speciali come le ricorrenti
   // oltre il limite normale, con lo stesso identico iter di approvazione.
   const { regole: regolePrenotazioneAule } = useRegolePrenotazioneAule(db, user?.uid);
+  // Lingua e verso della pagina per i lettori di schermo (solo sito).
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') document.documentElement.lang = lang;
+  }, [lang]);
   const [erroreDati, setErroreDati] = useState(false); // true se il database non sta inviando aggiornamenti
-  const [invioPrenotazione, setInvioPrenotazione] = useState(false); // true mentre si salva: evita il doppio tocco
+  const [invioPrenotazione, setInvioPrenotazione] = useState(false); // true mentre si salva
+  const invioInCorso = useRef(false); // blocca subito il doppio tocco: lo stato si aggiorna solo al disegno successivo
   const [prenotazioni, setPrenotazioni] = useState<any[]>([]);
   const [dominiLista, setDominiLista] = useState<any[]>([]);
   const [classiLista, setClassiLista] = useState<any[]>([]);
@@ -890,13 +908,22 @@ export default function App() {
       }
 
     } catch (err) {
-      console.error("DEBUG - ERRORE DETTAGLIATO FIREBASE:", err.code, err.message);
-      if (err.code === 'auth/invalid-credential') {
+      console.warn('Accesso non riuscito:', err.code);
+      const ar = lang === 'ar';
+      const spiegazioni = {
+        'auth/invalid-email': ar ? 'البريد الإلكتروني غير صحيح.' : "L'indirizzo email non è scritto correttamente.",
+        'auth/weak-password': ar ? 'كلمة المرور قصيرة جدًا: 6 أحرف على الأقل.' : 'La password è troppo corta: servono almeno 6 caratteri.',
+        'auth/missing-password': ar ? 'اكتب كلمة المرور.' : 'Scrivi la password.',
+        'auth/too-many-requests': ar ? 'محاولات كثيرة. انتظر بضع دقائق ثم حاول مرة أخرى.' : 'Troppi tentativi. Aspetta qualche minuto e riprova.',
+        'auth/network-request-failed': ar ? 'لا يوجد اتصال بالإنترنت.' : 'Connessione assente. Controlla internet e riprova.',
+        'auth/user-disabled': ar ? 'هذا الحساب معطل.' : 'Questo account è disattivato.',
+      };
+      if (['auth/invalid-credential', 'auth/user-not-found', 'auth/wrong-password'].includes(err.code)) {
         mostraAlert(t('erroreDiAccesso', lang), t('credenzialiNonValide', lang));
       } else if (err.code === 'auth/email-already-in-use') {
         mostraAlert(t('emailGiaRegistrata', lang), t('emailGiaRegistrataDettaglio', lang));
       } else {
-        mostraAlert(t('errore', lang), err.message);
+        mostraAlert(t('errore', lang), spiegazioni[err.code] || (ar ? 'تعذر الدخول. حاول مرة أخرى.' : 'Accesso non riuscito. Riprova tra poco.'));
       }
     } finally {
       setLoading(false);
@@ -1724,7 +1751,7 @@ export default function App() {
   // mostraConfirmRichiestaSpecialeAnticipo sopra — salta il blocco per anticipo insufficiente e
   // marca la prenotazione come richiesta speciale invece di procedere come prenotazione normale.
   const eseguiInvioPrenotazione = async (forzaRichiestaSpeciale) => {
-    if (invioPrenotazione) return;
+    if (invioInCorso.current) return;
     if (isAulaSospesa(aulaInPrenotazione)) {
       mostraAlert(t('attenzione', lang), t('prenotazioniSospeseMessaggio', lang));
       return;
@@ -1775,6 +1802,7 @@ export default function App() {
     let saltate = 0;
     let create = 0;
 
+    invioInCorso.current = true;
     setInvioPrenotazione(true);
     try {
       for (const dataSingola of dateDaPrenotare) {
@@ -1865,6 +1893,7 @@ export default function App() {
     } catch (e) {
       avvisaErrore('Errore prenotazione', e, lang);
     } finally {
+      invioInCorso.current = false;
       setInvioPrenotazione(false);
     }
   };
@@ -3230,7 +3259,7 @@ export default function App() {
         <StatusBar barStyle={isDarkMode ? 'light-content' : 'dark-content'} />
         <AppLogo style={{ width: 150, height: 52, alignSelf: 'center', marginBottom: 20 }} />
         <Text style={[styles.verifyText, { marginBottom: 24 }]}>{t('sbloccoImprontaSchermataTesto', lang)}</Text>
-        <TouchableOpacity style={styles.primaryButton} onPress={sbloccaConImpronta}>
+        <TouchableOpacity accessibilityRole="button" style={styles.primaryButton} onPress={sbloccaConImpronta}>
           <Text style={styles.buttonText}>👆 {t('sbloccoImprontaSchermataPulsante', lang)}</Text>
         </TouchableOpacity>
       </SafeAreaView>
@@ -3247,6 +3276,7 @@ export default function App() {
           source={Platform.OS === 'web' ? SFONDO_LOGIN : undefined}
           resizeMode="cover"
           style={styles.authBackground}
+          imageStyle={{ width: '100%', height: '100%' }}
         >
           {Platform.OS === 'web' && <View style={styles.authOverlay} />}
           {Platform.OS === 'android' && (
@@ -3255,7 +3285,7 @@ export default function App() {
             </View>
           )}
           <View style={styles.authTopBar}>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={styles.langBtnHeader}
               onPress={() => setLang(lang === 'it' ? 'ar' : 'it')}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
@@ -3274,6 +3304,7 @@ export default function App() {
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
             >
+              <View style={styles.authPannello}>
               {Platform.OS !== 'android' && (
                 <AppLogo style={Platform.OS === 'web' ? { width: 300, height: 104, alignSelf: 'center' } : { width: '82%', maxWidth: 300, aspectRatio: 300 / 104, alignSelf: 'center' }} />
               )}
@@ -3281,36 +3312,40 @@ export default function App() {
               {/* Solo sul sito: APK per Android e istruzioni per iPhone */}
               <RiquadroInstallaApp lang={lang as any} colors={colors as any} apkUrl={APK_DOWNLOAD_URL} />
               {blockedMessage ? <Text style={styles.blockedText}>{blockedMessage}</Text> : null}
-              {isRegistering && <TextInput style={styles.input} placeholder={t('nomeCognome', lang)} placeholderTextColor={colors.placeholder} value={nome} onChangeText={setNome} />}
-              <TextInput style={styles.input} placeholder={t('email', lang)} placeholderTextColor={colors.placeholder} keyboardType="email-address" autoCapitalize="none" value={email} onChangeText={setEmail} />
+              {isRegistering && <TextInput accessibilityLabel={t('nomeCognome', lang)} style={styles.input} placeholder={t('nomeCognome', lang)} placeholderTextColor={colors.placeholder} value={nome} onChangeText={setNome} />}
+              <TextInput accessibilityLabel={t('email', lang)} style={styles.input} placeholder={t('email', lang)} placeholderTextColor={colors.placeholder} keyboardType="email-address" autoCapitalize="none" autoComplete="email" value={email} onChangeText={setEmail} />
               <View style={styles.passwordFieldRow}>
-                <TextInput
+                <TextInput accessibilityLabel={t('password', lang)}
                   style={[styles.input, styles.passwordInput]}
                   placeholder={t('password', lang)}
                   placeholderTextColor={colors.placeholder}
                   secureTextEntry={!mostraPassword}
+                  autoComplete={isRegistering ? 'new-password' : 'current-password'}
+                  onSubmitEditing={handleAuth}
                   value={password}
                   onChangeText={setPassword}
                 />
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={styles.passwordToggleBtn}
+                  accessibilityLabel={lang === 'ar' ? (mostraPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور') : (mostraPassword ? 'Nascondi password' : 'Mostra password')}
                   onPress={() => setMostraPassword(!mostraPassword)}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
-                  <Text style={styles.passwordToggleIcon}>{mostraPassword ? '🙈' : '👁️'}</Text>
+                  <Ionicons name={mostraPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color={colors.textMuted} />
                 </TouchableOpacity>
               </View>
               {!isRegistering && (
-                <TouchableOpacity onPress={handlePasswordReset} style={{ alignSelf: isRTL ? 'flex-start' : 'flex-end', marginBottom: 14, marginTop: -6 }}>
+                <TouchableOpacity accessibilityRole="button" onPress={handlePasswordReset} style={{ alignSelf: isRTL ? 'flex-start' : 'flex-end', marginBottom: 6, marginTop: -8, minHeight: 40, justifyContent: 'center' }}>
                   <Text style={styles.forgotPasswordText}>{t('passwordDimenticata', lang)}</Text>
                 </TouchableOpacity>
               )}
-              <TouchableOpacity style={styles.primaryButton} onPress={handleAuth} disabled={loading}>
+              <TouchableOpacity accessibilityRole="button" style={styles.primaryButton} onPress={handleAuth} disabled={loading}>
                 {loading ? <ActivityIndicator color={colors.primaryText} /> : <Text style={styles.buttonText}>{isRegistering ? t('registrati', lang) : t('accedi', lang)}</Text>}
               </TouchableOpacity>
-              <TouchableOpacity onPress={() => setIsRegistering(!isRegistering)}>
-                <Text style={[styles.switchAuthText, Platform.OS !== 'android' && { color: 'rgba(255,255,255,0.85)' }]}>{isRegistering ? t('haiAccountAccedi', lang) : t('registrati', lang)}</Text>
+              <TouchableOpacity accessibilityRole="button" onPress={() => setIsRegistering(!isRegistering)}>
+                <Text style={[styles.switchAuthText, { color: colors.textSub }]}>{isRegistering ? t('haiAccountAccedi', lang) : t('registrati', lang)}</Text>
               </TouchableOpacity>
+              </View>
             </ScrollView>
           </KeyboardAvoidingView>
         </ImageBackground>
@@ -3326,10 +3361,10 @@ export default function App() {
         <BarraAggiornamentiApp db={db} lang={lang as any} colors={colors as any} />
         <View style={styles.authBox}>
           <View style={styles.authTopBar}>
-            <TouchableOpacity style={styles.langBtnHeader} onPress={() => setIsDarkMode(!isDarkMode)}>
+            <TouchableOpacity accessibilityRole="button" style={styles.langBtnHeader} onPress={cambiaTema}>
               <Text style={styles.langTextHeader}>{isDarkMode ? '☀️' : '🌙'}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.langBtnHeader} onPress={() => setLang(lang === 'it' ? 'ar' : 'it')}>
+            <TouchableOpacity accessibilityRole="button" style={styles.langBtnHeader} onPress={() => setLang(lang === 'it' ? 'ar' : 'it')}>
               <Text style={styles.langTextHeader}>{lang === 'it' ? 'العربية' : 'Italiano'}</Text>
             </TouchableOpacity>
           </View>
@@ -3340,13 +3375,13 @@ export default function App() {
             <Text style={styles.verifyText}>
               {t('verifEmailText', lang, user.email)}
             </Text>
-            <TouchableOpacity style={styles.primaryButton} onPress={controllaEmailVerificata}>
+            <TouchableOpacity accessibilityRole="button" style={styles.primaryButton} onPress={controllaEmailVerificata}>
               <Text style={styles.buttonText}>{t('hoVerificato', lang)}</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={reinviaEmailVerifica}>
+            <TouchableOpacity accessibilityRole="button" onPress={reinviaEmailVerifica}>
               <Text style={styles.switchAuthText}>{t('nonRicevutoEmail', lang)}</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={handleLogout}>
+            <TouchableOpacity accessibilityRole="button" onPress={handleLogout}>
               <Text style={styles.switchAuthText}>{t('esci', lang)}</Text>
             </TouchableOpacity>
           </View>
@@ -3368,10 +3403,10 @@ export default function App() {
         <BarraAggiornamentiApp db={db} lang={lang as any} colors={colors as any} />
         <View style={styles.authBox}>
           <View style={styles.authTopBar}>
-            <TouchableOpacity style={styles.langBtnHeader} onPress={() => setIsDarkMode(!isDarkMode)}>
+            <TouchableOpacity accessibilityRole="button" style={styles.langBtnHeader} onPress={cambiaTema}>
               <Text style={styles.langTextHeader}>{isDarkMode ? '☀️' : '🌙'}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.langBtnHeader} onPress={() => setLang(lang === 'it' ? 'ar' : 'it')}>
+            <TouchableOpacity accessibilityRole="button" style={styles.langBtnHeader} onPress={() => setLang(lang === 'it' ? 'ar' : 'it')}>
               <Text style={styles.langTextHeader}>{lang === 'it' ? 'العربية' : 'Italiano'}</Text>
             </TouchableOpacity>
           </View>
@@ -3406,13 +3441,13 @@ export default function App() {
 
             {!soloDatiAulaStudio && (
               <View style={{ flexDirection: 'row', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={[styles.fasciaChip, tipoUtenteScelto === 'studente' && styles.fasciaSelected]}
                   onPress={() => { setTipoUtenteScelto('studente'); setAnnoScolasticoScelto(annoScolasticoAttuale()); setClasseScelta(''); setAulaStudioTipoScuolaScelto(null); }}
                 >
                   <Text style={[styles.fasciaText, tipoUtenteScelto === 'studente' && styles.fasciaTextSelected]}>{t('studente', lang)}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={[styles.fasciaChip, tipoUtenteScelto === 'insegnante' && styles.fasciaSelected]}
                   onPress={() => { setTipoUtenteScelto('insegnante'); setAnnoScolasticoScelto(''); setClasseScelta(''); setAulaStudioTipoScuolaScelto(null); }}
                 >
@@ -3436,7 +3471,7 @@ export default function App() {
                   <View style={[styles.datePickerButton, { flex: 1, marginBottom: 0 }]}>
                     <Text style={styles.datePickerButtonText}>{annoScolasticoScelto || annoScolasticoAttuale()}</Text>
                   </View>
-                  <TouchableOpacity style={styles.smallEditBtn} onPress={() => setAnnoScolasticoScelto(annoScolasticoAttuale())}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.smallEditBtn} onPress={() => setAnnoScolasticoScelto(annoScolasticoAttuale())}>
                     <Text style={[styles.btnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>{t('generaAnnoScolastico', lang)}</Text>
                   </TouchableOpacity>
                 </View>
@@ -3448,13 +3483,13 @@ export default function App() {
                 {/* MODIFICATO: dati Aula Studio (tipo scuola, classe filtrata, numero di registro) — chiesti qui, una sola volta, non più dentro la sezione Aula Studio. */}
                 <Text style={styles.label}>{t('aulaStudioSceglieTipoScuola', lang)}</Text>
                 <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     style={[styles.fasciaChip, { flex: 1 }, aulaStudioTipoScuolaScelto === 'medie' && styles.fasciaSelected]}
                     onPress={() => { setAulaStudioTipoScuolaScelto('medie'); setClasseScelta(''); }}
                   >
                     <Text style={[styles.fasciaText, aulaStudioTipoScuolaScelto === 'medie' && styles.fasciaTextSelected]}>{t('aulaStudioTipoMedie', lang)}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     style={[styles.fasciaChip, { flex: 1 }, aulaStudioTipoScuolaScelto === 'ipi' && styles.fasciaSelected]}
                     onPress={() => { setAulaStudioTipoScuolaScelto('ipi'); setClasseScelta(''); }}
                   >
@@ -3463,7 +3498,7 @@ export default function App() {
                 </View>
 
                 <Text style={styles.label}>{t('classe', lang)}</Text>
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={[styles.datePickerButton, { marginBottom: 12 }, !aulaStudioTipoScuolaScelto && { opacity: 0.5 }]}
                   disabled={!aulaStudioTipoScuolaScelto}
                   onPress={() => setModalScegliClasseRegistrazione(true)}
@@ -3472,7 +3507,7 @@ export default function App() {
                 </TouchableOpacity>
 
                 <Text style={styles.label}>{t('aulaStudioNumeroInClasse', lang)}</Text>
-                <TextInput
+                <TextInput accessibilityLabel="12"
                   style={[styles.input, { marginBottom: 12 }]}
                   value={aulaStudioNumeroRegistroScelto}
                   onChangeText={setAulaStudioNumeroRegistroScelto}
@@ -3496,7 +3531,7 @@ export default function App() {
                   />
                 ) : (
                   <>
-                    <TouchableOpacity style={styles.datePickerButton} onPress={() => setShowDatePickerNascita(true)}>
+                    <TouchableOpacity accessibilityRole="button" style={styles.datePickerButton} onPress={() => setShowDatePickerNascita(true)}>
                       <Text style={styles.datePickerButtonText}>{dataNascitaScelta ? dataNascitaScelta : 'Seleziona data'}</Text>
                     </TouchableOpacity>
                     {showDatePickerNascita && (
@@ -3518,7 +3553,7 @@ export default function App() {
               </>
             )}
 
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={[styles.primaryButton, { marginTop: 20 }, salvandoDatiAulaStudio && { opacity: 0.6 }]}
               onPress={soloDatiAulaStudio ? completaDatiAulaStudioEsistente : completaProfilo}
               disabled={salvandoDatiAulaStudio}
@@ -3529,7 +3564,7 @@ export default function App() {
                 <Text style={styles.buttonText}>{t('conferma', lang)}</Text>
               )}
             </TouchableOpacity>
-            <TouchableOpacity onPress={handleLogout} style={{ marginTop: 12 }}>
+            <TouchableOpacity accessibilityRole="button" onPress={handleLogout} style={{ marginTop: 12 }}>
               <Text style={styles.switchAuthText}>{t('esci', lang)}</Text>
             </TouchableOpacity>
           </ScrollView>
@@ -3554,7 +3589,7 @@ export default function App() {
                   ).map((cls) => {
                     const attivo = classeScelta === cls;
                     return (
-                      <TouchableOpacity key={cls} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setClasseScelta(cls); setModalScegliClasseRegistrazione(false); }}>
+                      <TouchableOpacity accessibilityRole="button" key={cls} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setClasseScelta(cls); setModalScegliClasseRegistrazione(false); }}>
                         <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{nomeClasseVisibile(cls)}</Text>
                       </TouchableOpacity>
                     );
@@ -3585,7 +3620,7 @@ export default function App() {
           ========================================================== */}
       <View style={styles.header}>
         <View style={[styles.headerSideGroup, { justifyContent: isRTL ? 'flex-end' : 'flex-start' }]}>
-          <TouchableOpacity onPress={() => setModalProfiloPersonale(true)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+          <TouchableOpacity accessibilityRole="button" style={{ flexShrink: 1, minWidth: 0 }} onPress={() => setModalProfiloPersonale(true)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
             <View style={{ alignItems: isRTL ? 'flex-end' : 'flex-start' }}>
               <Text
                 style={[styles.headerTitleCentered, { textAlign: isRTL ? 'right' : 'left' }]}
@@ -3609,8 +3644,10 @@ export default function App() {
           </TouchableOpacity>
         </View>
         <View style={styles.headerCenterGroup}>
-          <AppLogo style={{ width: Platform.OS === 'web' ? 210 : 130, height: Platform.OS === 'web' ? 73 : 46 }} />
-          <Text style={styles.appNameSmall}>{t('appName', lang)}</Text>
+          <AppLogo style={sitoSuTelefono ? { width: 38, height: 38 } : schermoStretto ? { width: 104, height: 36 } : { width: 210, height: 73 }} />
+          {!sitoSuTelefono && (
+            <Text style={[styles.appNameSmall, schermoStretto && { fontSize: 12, marginTop: 3 }]} numberOfLines={1}>{t('appName', lang)}</Text>
+          )}
         </View>
         <View style={[styles.headerSideGroup, { justifyContent: isRTL ? 'flex-start' : 'flex-end' }]}>
           <View style={[styles.headerIconsRow, isRTL ? styles.headerIconsRowRTL : styles.headerIconsRowLTR]}>
@@ -3619,20 +3656,22 @@ export default function App() {
                 Preferenze, dove già esisteva la stessa scelta duplicata.
                 Sul sito web resta qui, invariato. */}
             {Platform.OS === 'web' && (
-              <TouchableOpacity style={styles.langBtnHeader} onPress={() => setLang(lang === 'it' ? 'ar' : 'it')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+              <TouchableOpacity accessibilityRole="button" style={styles.langBtnHeader} onPress={() => setLang(lang === 'it' ? 'ar' : 'it')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
                 <Text style={styles.langTextHeader}>{lang === 'it' ? 'ع' : 'It'}</Text>
               </TouchableOpacity>
             )}
-            <TouchableOpacity style={styles.langBtnHeader} onPress={() => setModalNotifiche(true)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-              <Text style={styles.langTextHeader}>🔔</Text>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'الإشعارات' : 'Notifiche'} style={styles.langBtnHeader} onPress={() => setModalNotifiche(true)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+              <Ionicons name="notifications-outline" size={20} color={colors.accento} />
               {notificheNonLette > 0 && (
                 <View style={styles.notificaBadge}>
                   <Text style={styles.notificaBadgeText}>{notificheNonLette > 9 ? `${numArabo(9, lang)}+` : numArabo(notificheNonLette, lang)}</Text>
                 </View>
               )}
             </TouchableOpacity>
-            <TouchableOpacity onPress={handleLogout} style={styles.logoutBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-              <Text style={styles.logoutText}>{t('esci', lang)}</Text>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel={t('esci', lang)} onPress={handleLogout} style={[styles.logoutBtn, schermoStretto && { paddingHorizontal: 12, paddingVertical: 10 }]} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+              {schermoStretto
+                ? <Ionicons name="log-out-outline" size={20} color={colors.textMain} />
+                : <Text style={styles.logoutText}>{t('esci', lang)}</Text>}
             </TouchableOpacity>
           </View>
         </View>
@@ -3651,7 +3690,7 @@ export default function App() {
         <View style={qrStyles.overlay}>
           <View style={qrStyles.box}>
             <Text style={qrStyles.title}>{t('manualiSceltaTitolo', lang)}</Text>
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={qrStyles.choiceBtn}
               onPress={() => { Linking.openURL(GUIDA_UTENTI_URL); setShowManualiChoice(false); }}
             >
@@ -3659,7 +3698,7 @@ export default function App() {
             </TouchableOpacity>
             {canVedereManualiAmministrativi && (
               <>
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={qrStyles.choiceBtn}
                   onPress={() => apriManuale('it')}
                   disabled={!!manualeInCaricamento}
@@ -3668,7 +3707,7 @@ export default function App() {
                     ? <ActivityIndicator color={colors.primary} />
                     : <Text style={qrStyles.choiceBtnText}>📄 {t('manualiScaricaAmminIt', lang)}</Text>}
                 </TouchableOpacity>
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={qrStyles.choiceBtn}
                   onPress={() => apriManuale('ar')}
                   disabled={!!manualeInCaricamento}
@@ -3679,7 +3718,7 @@ export default function App() {
                 </TouchableOpacity>
               </>
             )}
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={qrStyles.closeBtn}
               onPress={() => setShowManualiChoice(false)}
             >
@@ -3697,7 +3736,7 @@ export default function App() {
           <View style={styles.modalContentFixed}>
             <View style={styles.modalHeaderFixed}>
               <Text style={styles.modalTitle}>{t('centroNotifiche', lang)}</Text>
-              <TouchableOpacity onPress={() => setModalNotifiche(false)}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => setModalNotifiche(false)}>
                 <Text style={styles.closeText}>✕</Text>
               </TouchableOpacity>
             </View>
@@ -3726,7 +3765,7 @@ export default function App() {
                     <Text style={styles.diarioTimestamp}>{formattaDataOra(n.createdAt, lang)}</Text>
                   </View>
                   <Text style={styles.diarioTesto}>{n.corpo}</Text>
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     onPress={() => eliminaNotifica(n.id)}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     style={{ alignSelf: isRTL ? 'flex-start' : 'flex-end', marginTop: 6 }}
@@ -3738,7 +3777,7 @@ export default function App() {
             </ScrollView>
             {notificheNonLette > 0 && (
               <View style={styles.modalFooterFixed}>
-                <TouchableOpacity style={styles.addButton} onPress={segnaTutteLeNotificheComeLette}>
+                <TouchableOpacity accessibilityRole="button" style={styles.addButton} onPress={segnaTutteLeNotificheComeLette}>
                   <Text style={styles.addButtonText}>{t('segnaTutteLette', lang)}</Text>
                 </TouchableOpacity>
               </View>
@@ -3747,29 +3786,37 @@ export default function App() {
         </View>
       </Modal>
 
+      {erroreDati && (
+        <View style={{ backgroundColor: colors.warning, paddingVertical: 8, paddingHorizontal: 16 }} accessibilityRole="alert">
+          <Text style={{ color: colors.warningText, fontSize: 13, fontWeight: '600', textAlign: 'center' }}>
+            {lang === 'ar' ? 'البيانات غير محدثة. أعد فتح الصفحة أو تحقق من الاتصال.' : 'I dati potrebbero non essere aggiornati. Riapri la pagina o controlla la connessione.'}
+          </Text>
+        </View>
+      )}
+
       {/* ==========================================================
-          NAVIGAZIONE SUPERIORE (solo web, per non android)
+          NAVIGAZIONE SUPERIORE (schermi larghi)
           ========================================================== */}
-      {Platform.OS !== 'android' && (
+      {!schermoStretto && (
         <View style={styles.navBar}>
-          <TouchableOpacity onPress={() => { setVistaAttiva('home'); setSezioneSelezionata(null); }}>
+          <TouchableOpacity accessibilityRole="button" onPress={() => { setVistaAttiva('home'); setSezioneSelezionata(null); }}>
             <Text style={[styles.navItem, vistaAttiva === 'home' && styles.navActive]}>{t('navHome', lang)}</Text>
           </TouchableOpacity>
           {!canApprovarePrenotazioni && (
-            <TouchableOpacity onPress={() => setVistaAttiva('calendario')}>
+            <TouchableOpacity accessibilityRole="button" onPress={() => setVistaAttiva('calendario')}>
               <Text style={[styles.navItem, vistaAttiva === 'calendario' && styles.navActive]}>{t('navCalendario', lang)}</Text>
             </TouchableOpacity>
           )}
           {canApprovarePrenotazioni && (
-            <TouchableOpacity onPress={() => setVistaAttiva('gestione')}>
+            <TouchableOpacity accessibilityRole="button" onPress={() => setVistaAttiva('gestione')}>
               <Text style={[styles.navItem, vistaAttiva === 'gestione' && styles.navActive]}>{t('navGestione', lang)}</Text>
             </TouchableOpacity>
           )}
-          <TouchableOpacity onPress={() => setVistaAttiva('manutenzione')}>
+          <TouchableOpacity accessibilityRole="button" onPress={() => setVistaAttiva('manutenzione')}>
             <Text style={[styles.navItem, vistaAttiva === 'manutenzione' && styles.navActive]}>{t('navManutenzione', lang)}</Text>
           </TouchableOpacity>
           {/* "Aula Studio" è stata spostata come voce nella Home: vedi styles.cardGrid in VISTA HOME. */}
-          <TouchableOpacity onPress={() => setVistaAttiva('impostazioni')}>
+          <TouchableOpacity accessibilityRole="button" onPress={() => setVistaAttiva('impostazioni')}>
             <Text style={[styles.navItem, vistaAttiva === 'impostazioni' && styles.navActive]}>{t('navImpostazioni', lang)}</Text>
           </TouchableOpacity>
         </View>
@@ -3798,6 +3845,20 @@ export default function App() {
                 </Text>
               </View>
             )}
+            <HomeRiepilogo
+              lang={lang as any}
+              isRTL={isRTL}
+              colors={colors as any}
+              emailUtente={user?.email}
+              prenotazioni={prenotazioni}
+              aulePrenotabili={aule.filter((a) => {
+                const sez = sezioniLista.find((x) => x.nome === a.sezione);
+                return !!sez && puoVedereSezione(currentUserData, sez) && !isAulaSospesa(a);
+              })}
+              fasce={FASCE_ORARIE}
+              nomeAula={(nome) => risolviNomeAula(nome, lang)}
+              onPrenota={(aula) => { setSezioneSelezionata(aula.sezione); setVistaAttiva('aule'); setAulaInPrenotazione(aula); }}
+            />
             <View style={styles.cardGrid}>
               {sezioniLista
                 .filter((sez) => puoVedereSezione(currentUserData, sez))
@@ -3805,7 +3866,7 @@ export default function App() {
                 const isAulaStudio = sez.speciale === 'aulaStudio';
                 return (
                   <View key={sez.id} style={styles.cleanCardRow}>
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       style={styles.cleanCard}
                       onPress={() => {
                         if (isAulaStudio) {
@@ -3862,7 +3923,7 @@ export default function App() {
                         <Text style={[styles.buttonTextSmall, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>{t('sospesaBadge', lang)}</Text>
                       </View>
                     ) : (
-                      <TouchableOpacity style={styles.primaryButtonSmall} onPress={() => setAulaInPrenotazione(aula)}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.primaryButtonSmall} onPress={() => setAulaInPrenotazione(aula)}>
                         <Text style={styles.buttonTextSmall}>{t('prenota', lang)}</Text>
                       </TouchableOpacity>
                     )}
@@ -3873,7 +3934,7 @@ export default function App() {
               if (classiAperte && classiSezione.length > 0) {
                 return (
                   <>
-                    <TouchableOpacity style={{ alignSelf: isRTL ? 'flex-end' : 'flex-start', marginBottom: 12 }} onPress={() => setClassiAperte(false)}>
+                    <TouchableOpacity accessibilityRole="button" style={{ alignSelf: isRTL ? 'flex-end' : 'flex-start', marginBottom: 12 }} onPress={() => setClassiAperte(false)}>
                       <Text style={styles.switchAuthText}>{isRTL ? '›' : '‹'} {t('torna', lang)}</Text>
                     </TouchableOpacity>
                     <Text style={[styles.sectionHeaderTitle, { fontSize: 15, marginBottom: 8 }]}>{t('classiVoce', lang)}</Text>
@@ -3884,7 +3945,7 @@ export default function App() {
               return (
                 <>
                   {classiSezione.length > 0 && (
-                    <TouchableOpacity key="voce-classi" style={styles.aulaCard} onPress={() => setClassiAperte(true)}>
+                    <TouchableOpacity accessibilityRole="button" key="voce-classi" style={styles.aulaCard} onPress={() => setClassiAperte(true)}>
                       <View>
                         <Text style={styles.aulaTitle}>{t('classiVoce', lang)}</Text>
                         <Text style={styles.aulaDesc}>{t('classiConteggio', lang, classiSezione.length)}</Text>
@@ -3920,7 +3981,7 @@ export default function App() {
             <ScrollView contentContainerStyle={styles.bodyContent}>
               <Text style={[styles.sectionHeaderTitle, { marginBottom: 24 }]}>{t('calendarioPubblico', lang)}</Text>
 
-              <TouchableOpacity style={styles.dropdownTrigger} onPress={() => setFiltroMeseCalendarioDropdownAperto(true)}>
+              <TouchableOpacity accessibilityRole="button" style={styles.dropdownTrigger} onPress={() => setFiltroMeseCalendarioDropdownAperto(true)}>
                 <Text style={styles.dropdownTriggerText}>{formattaMeseAnno(selezioneAttiva, lang)}</Text>
                 <Text style={styles.dropdownArrow}>▼</Text>
               </TouchableOpacity>
@@ -3931,7 +3992,7 @@ export default function App() {
                     {mesiDisponibili.map((ym) => {
                       const attivo = selezioneAttiva === ym;
                       return (
-                        <TouchableOpacity key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setCalendarioMeseSelezionato(ym); setFiltroMeseCalendarioDropdownAperto(false); }}>
+                        <TouchableOpacity accessibilityRole="button" key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setCalendarioMeseSelezionato(ym); setFiltroMeseCalendarioDropdownAperto(false); }}>
                           <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{formattaMeseAnno(ym, lang)}</Text>
                         </TouchableOpacity>
                       );
@@ -3957,7 +4018,7 @@ export default function App() {
                   const passato = giornoStr < oggiStr;
                   const occupato = prenotazioniGiorno(giornoStr).length > 0;
                   return (
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       key={giornoStr}
                       style={[
                         styles.dayButton,
@@ -3976,7 +4037,7 @@ export default function App() {
                   <View style={styles.modalContentFixed}>
                     <View style={styles.modalHeaderFixed}>
                       <Text style={styles.modalTitle}>{dataArabo(giornoCalendarioSelezionato, lang)}</Text>
-                      <TouchableOpacity onPress={() => setGiornoCalendarioSelezionato(null)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+                      <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => setGiornoCalendarioSelezionato(null)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
                     </View>
                     <ScrollView style={styles.modalBodyScrollable}>
                       {prenotazioniDelGiornoSelezionato.length === 0 && (
@@ -3994,7 +4055,7 @@ export default function App() {
                               </Text>
                             </Text>
                             {isMia && (
-                              <TouchableOpacity style={styles.calDeleteBtn} onPress={() => { eliminaPrenotazione(p.id); setGiornoCalendarioSelezionato(null); }}>
+                              <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} style={styles.calDeleteBtn} onPress={() => { eliminaPrenotazione(p.id); setGiornoCalendarioSelezionato(null); }}>
                                 <Text style={[styles.calDeleteBtnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>✕</Text>
                               </TouchableOpacity>
                             )}
@@ -4124,12 +4185,12 @@ export default function App() {
               <View style={Platform.OS === 'web' ? { width: '100%' } : undefined}>
               <View style={styles.sectionTitleRow}>
                 <Text style={styles.sectionHeaderTitle}>{t('navManutenzione', lang)}</Text>
-                <TouchableOpacity style={styles.addButton} onPress={() => setModalNuovaSegnalazione(true)}>
+                <TouchableOpacity accessibilityRole="button" style={styles.addButton} onPress={() => setModalNuovaSegnalazione(true)}>
                   <Text style={styles.addButtonText}>{t('nuovaSegnalazione', lang)}</Text>
                 </TouchableOpacity>
               </View>
 
-              <TouchableOpacity style={styles.dropdownTrigger} onPress={() => setFiltroStatoManutenzioneDropdownAperto(true)}>
+              <TouchableOpacity accessibilityRole="button" style={styles.dropdownTrigger} onPress={() => setFiltroStatoManutenzioneDropdownAperto(true)}>
                 <Text style={styles.dropdownTriggerText}>{t('stato', lang)}: {etichettaStatoManutenzione}</Text>
                 <Text style={styles.dropdownArrow}>▼</Text>
               </TouchableOpacity>
@@ -4140,7 +4201,7 @@ export default function App() {
                     {[['Da risolvere', 'daRisolvere'], ['In lavorazione', 'inLavorazione'], ['Risolto', 'risolto'], ['Tutte', 'tutte']].map(([valore, chiave]) => {
                       const attivo = filtroStatoManutenzione === valore;
                       return (
-                        <TouchableOpacity key={valore} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setFiltroStatoManutenzione(valore); setFiltroStatoManutenzioneDropdownAperto(false); }}>
+                        <TouchableOpacity accessibilityRole="button" key={valore} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setFiltroStatoManutenzione(valore); setFiltroStatoManutenzioneDropdownAperto(false); }}>
                           <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{t(chiave, lang)}</Text>
                         </TouchableOpacity>
                       );
@@ -4224,11 +4285,11 @@ export default function App() {
                   <View style={styles.modalContentFixed}>
                     <View style={styles.modalHeaderFixed}>
                       <Text style={styles.modalTitle}>{t('segnalaGuasto', lang)}</Text>
-                      <TouchableOpacity onPress={() => setModalNuovaSegnalazione(false)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+                      <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => setModalNuovaSegnalazione(false)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
                     </View>
                     <ScrollView style={styles.modalBodyScrollable} keyboardShouldPersistTaps="handled">
                       <Text style={styles.label}>{t('selezionaAula', lang)}</Text>
-                      <TouchableOpacity style={styles.dropdownTrigger} onPress={() => setAulaManutenzioneDropdownAperto(true)}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.dropdownTrigger} onPress={() => setAulaManutenzioneDropdownAperto(true)}>
                         <Text style={styles.dropdownTriggerText}>{aulaManutenzioneSelezionata ? `${risolviNomeAula(aulaManutenzioneSelezionata.nome, lang)} (${risolviNomeSezione(aulaManutenzioneSelezionata.sezione, lang)})` : t('selezionaAula', lang)}</Text>
                         <Text style={styles.dropdownArrow}>▼</Text>
                       </TouchableOpacity>
@@ -4240,7 +4301,7 @@ export default function App() {
                               {auleOrdinate.map((a) => {
                                 const attivo = aulaManutenzioneSelezionata?.id === a.id;
                                 return (
-                                  <TouchableOpacity key={a.id} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setAulaManutenzioneSelezionata(a); setAulaManutenzioneDropdownAperto(false); }}>
+                                  <TouchableOpacity accessibilityRole="button" key={a.id} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setAulaManutenzioneSelezionata(a); setAulaManutenzioneDropdownAperto(false); }}>
                                     <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{risolviNomeAula(a.nome, lang)} ({risolviNomeSezione(a.sezione, lang)})</Text>
                                   </TouchableOpacity>
                                 );
@@ -4255,7 +4316,7 @@ export default function App() {
                         {['elettrico', 'informatico', 'strutturale', 'altro'].map((tipo) => {
                           const selezionato = tipoGuastoSelezionato === tipo;
                           return (
-                            <TouchableOpacity key={tipo} style={[styles.fasciaChip, selezionato && styles.fasciaSelected]} onPress={() => setTipoGuastoSelezionato(tipo)}>
+                            <TouchableOpacity accessibilityRole="button" key={tipo} style={[styles.fasciaChip, selezionato && styles.fasciaSelected]} onPress={() => setTipoGuastoSelezionato(tipo)}>
                               <Text style={[styles.fasciaText, selezionato && styles.fasciaTextSelected]}>{etichettaTipoGuasto(tipo, lang)}</Text>
                             </TouchableOpacity>
                           );
@@ -4263,7 +4324,7 @@ export default function App() {
                       </View>
 
                       <Text style={styles.label}>{t('descrizioneGuastoLabel', lang)}</Text>
-                      <TextInput
+                      <TextInput accessibilityLabel={t('descrizioneGuastoPlaceholder', lang)}
                         style={[styles.input, { height: 90, textAlignVertical: 'top' }]}
                         placeholder={t('descrizioneGuastoPlaceholder', lang)}
                         placeholderTextColor={colors.placeholder}
@@ -4273,7 +4334,7 @@ export default function App() {
                       />
                     </ScrollView>
                     <View style={styles.modalFooterFixed}>
-                      <TouchableOpacity style={styles.primaryButton} onPress={inviaSegnalazioneManutenzione}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.primaryButton} onPress={inviaSegnalazioneManutenzione}>
                         <Text style={styles.buttonText}>{t('inviaSegnalazione', lang)}</Text>
                       </TouchableOpacity>
                     </View>
@@ -4289,7 +4350,7 @@ export default function App() {
                       <>
                         <View style={styles.modalHeaderFixed}>
                           <Text style={styles.modalTitle} numberOfLines={1}>{risolviNomeAula(s.aulaNome, lang)}{s.sezione ? ` (${risolviNomeSezione(s.sezione, lang)})` : ''}</Text>
-                          <TouchableOpacity onPress={() => setSegnalazioneDettaglio(null)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+                          <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => setSegnalazioneDettaglio(null)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
                         </View>
                         <ScrollView style={styles.modalBodyScrollable} keyboardShouldPersistTaps="handled">
                           <View style={[styles.statoBadge, { backgroundColor: coloreStato(s.stato), marginBottom: 14 }]}>
@@ -4319,24 +4380,24 @@ export default function App() {
                           {canGestireManutenzione && (
                             <View style={styles.actionRow}>
                               {s.stato === 'Da risolvere' && (
-                                <TouchableOpacity style={styles.btnApprove} onPress={() => cambiaStatoManutenzione(s.id, 'In lavorazione', s)}>
+                                <TouchableOpacity accessibilityRole="button" style={styles.btnApprove} onPress={() => cambiaStatoManutenzione(s.id, 'In lavorazione', s)}>
                                   <Text style={styles.btnText}>{t('segnaComeInLavorazione', lang)}</Text>
                                 </TouchableOpacity>
                               )}
                               {s.stato === 'In lavorazione' && (
                                 <>
-                                  <TouchableOpacity style={styles.btnApprove} onPress={() => cambiaStatoManutenzione(s.id, 'Risolto', s)}>
+                                  <TouchableOpacity accessibilityRole="button" style={styles.btnApprove} onPress={() => cambiaStatoManutenzione(s.id, 'Risolto', s)}>
                                     <Text style={styles.btnText}>{t('segnaComeRisolto', lang)}</Text>
                                   </TouchableOpacity>
                                   {isGestore && (
-                                    <TouchableOpacity style={styles.btnReject} onPress={() => cambiaStatoManutenzione(s.id, 'Da risolvere', s)}>
+                                    <TouchableOpacity accessibilityRole="button" style={styles.btnReject} onPress={() => cambiaStatoManutenzione(s.id, 'Da risolvere', s)}>
                                       <Text style={styles.btnText}>{t('riportaADaRisolvere', lang)}</Text>
                                     </TouchableOpacity>
                                   )}
                                 </>
                               )}
                               {s.stato === 'Risolto' && isGestore && (
-                                <TouchableOpacity style={styles.btnReject} onPress={() => cambiaStatoManutenzione(s.id, 'Da risolvere', s)}>
+                                <TouchableOpacity accessibilityRole="button" style={styles.btnReject} onPress={() => cambiaStatoManutenzione(s.id, 'Da risolvere', s)}>
                                   <Text style={styles.btnText}>{t('riportaADaRisolvere', lang)}</Text>
                                 </TouchableOpacity>
                               )}
@@ -4360,7 +4421,7 @@ export default function App() {
                               ))}
                               {puoScrivereDiario && (
                                 <>
-                                  <TextInput
+                                  <TextInput accessibilityLabel={t('diarioPlaceholder', lang)}
                                     style={[styles.input, { height: 70, textAlignVertical: 'top', marginTop: 8 }]}
                                     placeholder={t('diarioPlaceholder', lang)}
                                     placeholderTextColor={colors.placeholder}
@@ -4368,7 +4429,7 @@ export default function App() {
                                     onChangeText={setNuovaVoceDiario}
                                     multiline
                                   />
-                                  <TouchableOpacity style={styles.btnApprove} onPress={() => aggiungiVoceDiario(s.id)}>
+                                  <TouchableOpacity accessibilityRole="button" style={styles.btnApprove} onPress={() => aggiungiVoceDiario(s.id)}>
                                     <Text style={styles.btnText}>{t('aggiungiAggiornamento', lang)}</Text>
                                   </TouchableOpacity>
                                 </>
@@ -4409,7 +4470,7 @@ export default function App() {
 
               {gestioneVistaSpeciali ? (
                 <Pressable style={{ flex: 1 }} onPress={() => setGestioneVistaSpeciali(false)}>
-                  <TouchableOpacity style={styles.backLinkRow} onPress={() => setGestioneVistaSpeciali(false)}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.backLinkRow} onPress={() => setGestioneVistaSpeciali(false)}>
                     <Text style={styles.backLinkText}>{isRTL ? `${t('torna', lang)} ›` : `‹ ${t('torna', lang)}`}</Text>
                   </TouchableOpacity>
                   <Text style={[styles.label, { marginBottom: 12 }]}>{t('prenotazioniSpeciali', lang)}</Text>
@@ -4436,7 +4497,7 @@ export default function App() {
                           const coloreStatoPrenotazione = p.stato === 'Approvata' ? colors.success : p.stato === 'Rifiutata' ? colors.danger : colors.primary;
                           const etichettaStatoPrenotazione = p.stato === 'In attesa' ? t('inAttesa', lang) : p.stato === 'Approvata' ? t('approvata', lang) : p.stato === 'Rifiutata' ? t('rifiutata', lang) : p.stato;
                           return (
-                            <TouchableOpacity key={p.id} style={[styles.tableRow, idx % 2 === 1 && styles.tableRowAlt]} onPress={() => setPrenotazioneDettaglio(p)}>
+                            <TouchableOpacity accessibilityRole="button" key={p.id} style={[styles.tableRow, idx % 2 === 1 && styles.tableRowAlt]} onPress={() => setPrenotazioneDettaglio(p)}>
                               <Text style={[styles.tableCell, styles.tableColAula]} numberOfLines={Platform.OS === 'android' ? undefined : 1}><Text style={{ color: colors.danger }}>★ </Text>{risolviNomeAula(p.aulaNome, lang)}{p.sezione ? ` (${risolviNomeSezione(p.sezione, lang)})` : ''}</Text>
                               <Text style={[styles.tableCell, styles.tableColUtente]} numberOfLines={Platform.OS === 'android' ? undefined : 1}>{p.utenteNome}</Text>
                               <Text style={[styles.tableCell, styles.tableColTipo]} numberOfLines={Platform.OS === 'android' ? undefined : 1}>{numArabo(p.fasce.join(', '), lang)}</Text>
@@ -4456,14 +4517,14 @@ export default function App() {
               ) : (
                 <>
                   <View style={Platform.OS === 'android' ? styles.specialiMeseRowAndroid : styles.specialiMeseRowWeb}>
-                    <TouchableOpacity style={[styles.specialiButton, Platform.OS === 'android' ? styles.specialiButtonAndroidHalf : styles.specialiButtonWebRow]} onPress={() => setGestioneVistaSpeciali(true)}>
+                    <TouchableOpacity accessibilityRole="button" style={[styles.specialiButton, Platform.OS === 'android' ? styles.specialiButtonAndroidHalf : styles.specialiButtonWebRow]} onPress={() => setGestioneVistaSpeciali(true)}>
                       <Text style={styles.specialiButtonText}>★ {t('speciali', lang)}</Text>
                       <View style={styles.specialiButtonBadge}>
                         <Text style={styles.specialiButtonBadgeText}>{numArabo(prenotazioniSpecialiTutte.length, lang)}</Text>
                       </View>
                     </TouchableOpacity>
 
-                    <TouchableOpacity style={[styles.dropdownTrigger, Platform.OS === 'android' ? styles.dropdownTriggerAndroidHalf : styles.dropdownTriggerWebRow]} onPress={() => setFiltroMeseGestioneDropdownAperto(true)}>
+                    <TouchableOpacity accessibilityRole="button" style={[styles.dropdownTrigger, Platform.OS === 'android' ? styles.dropdownTriggerAndroidHalf : styles.dropdownTriggerWebRow]} onPress={() => setFiltroMeseGestioneDropdownAperto(true)}>
                       <Text style={styles.dropdownTriggerText}>{formattaMeseAnno(selezioneAttiva, lang)}</Text>
                       <Text style={styles.dropdownArrow}>▼</Text>
                     </TouchableOpacity>
@@ -4475,7 +4536,7 @@ export default function App() {
                         {mesiAttivi.map((ym) => {
                           const attivo = selezioneAttiva === ym;
                           return (
-                            <TouchableOpacity key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setGestioneMeseSelezionato(ym); setFiltroMeseGestioneDropdownAperto(false); }}>
+                            <TouchableOpacity accessibilityRole="button" key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setGestioneMeseSelezionato(ym); setFiltroMeseGestioneDropdownAperto(false); }}>
                               <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{formattaMeseAnno(ym, lang)}</Text>
                             </TouchableOpacity>
                           );
@@ -4500,7 +4561,7 @@ export default function App() {
                       const giornoStr = `${selezioneAttiva}-${String(giorno).padStart(2, '0')}`;
                       const pendente = haPendenti(giornoStr);
                       return (
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           key={giornoStr}
                           style={[styles.dayButton, pendente ? styles.dayButtonPending : styles.dayButtonFree]}
                           onPress={() => setGiornoGestioneSelezionato(giornoStr)}
@@ -4517,8 +4578,8 @@ export default function App() {
                 <View style={styles.modalOverlay}>
                   <View style={styles.modalContentFixed}>
                     <View style={styles.modalHeaderFixed}>
-                      <Text style={styles.modalTitle}>{giornoGestioneSelezionato}</Text>
-                      <TouchableOpacity onPress={() => setGiornoGestioneSelezionato(null)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+                      <Text style={styles.modalTitle}>{dataArabo((giornoGestioneSelezionato || '').split('-').reverse().join('/'), lang)}</Text>
+                      <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => setGiornoGestioneSelezionato(null)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
                     </View>
                     <ScrollView style={styles.modalBodyScrollable}>
                       {prenotazioniDelGiornoGestione.length === 0 && (
@@ -4528,7 +4589,7 @@ export default function App() {
                         const coloreStatoPrenotazione = p.stato === 'Approvata' ? colors.success : p.stato === 'Rifiutata' ? colors.danger : colors.primary;
                         const etichettaStatoPrenotazione = p.stato === 'In attesa' ? t('inAttesa', lang) : p.stato === 'Approvata' ? t('approvata', lang) : p.stato === 'Rifiutata' ? t('rifiutata', lang) : p.stato;
                         return (
-                          <TouchableOpacity key={p.id} style={styles.calRow} onPress={() => setPrenotazioneDettaglio(p)}>
+                          <TouchableOpacity accessibilityRole="button" key={p.id} style={styles.calRow} onPress={() => setPrenotazioneDettaglio(p)}>
                             <Text style={styles.calRowText} numberOfLines={2} ellipsizeMode="tail">
                               {p.richiedeAutorizzazioneSpeciale ? <Text style={{ color: colors.danger }}>★ </Text> : null}
                               <Text style={styles.calRowAula}>{risolviNomeAula(p.aulaNome, lang)}{p.sezione ? ` (${risolviNomeSezione(p.sezione, lang)})` : ''}</Text>
@@ -4552,7 +4613,7 @@ export default function App() {
                       <>
                         <View style={styles.modalHeaderFixed}>
                           <Text style={styles.modalTitle} numberOfLines={1}>{risolviNomeAula(prenotazioneDettaglio.aulaNome, lang)}{prenotazioneDettaglio.sezione ? ` (${risolviNomeSezione(prenotazioneDettaglio.sezione, lang)})` : ''}</Text>
-                          <TouchableOpacity onPress={() => setPrenotazioneDettaglio(null)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+                          <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => setPrenotazioneDettaglio(null)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
                         </View>
                         <ScrollView style={styles.modalBodyScrollable} keyboardShouldPersistTaps="handled">
                           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
@@ -4595,19 +4656,19 @@ export default function App() {
                           <View style={[styles.actionRow, { marginTop: 16 }]}>
                             {prenotazioneDettaglio.stato === 'In attesa' && puoApprovareQuesta(prenotazioneDettaglio) && (
                               <>
-                                <TouchableOpacity style={styles.btnApprove} onPress={() => { cambiaStatoPrenotazione(prenotazioneDettaglio.id, 'Approvata', prenotazioneDettaglio.utenteEmail, prenotazioneDettaglio.aulaNome, prenotazioneDettaglio.data, prenotazioneDettaglio.fasce); setPrenotazioneDettaglio(null); }}>
+                                <TouchableOpacity accessibilityRole="button" style={styles.btnApprove} onPress={() => { cambiaStatoPrenotazione(prenotazioneDettaglio.id, 'Approvata', prenotazioneDettaglio.utenteEmail, prenotazioneDettaglio.aulaNome, prenotazioneDettaglio.data, prenotazioneDettaglio.fasce); setPrenotazioneDettaglio(null); }}>
                                   <Text style={styles.btnText}>{t('approva', lang)}</Text>
                                 </TouchableOpacity>
-                                <TouchableOpacity style={styles.btnReject} onPress={() => { cambiaStatoPrenotazione(prenotazioneDettaglio.id, 'Rifiutata', prenotazioneDettaglio.utenteEmail, prenotazioneDettaglio.aulaNome, prenotazioneDettaglio.data, prenotazioneDettaglio.fasce); setPrenotazioneDettaglio(null); }}>
+                                <TouchableOpacity accessibilityRole="button" style={styles.btnReject} onPress={() => { cambiaStatoPrenotazione(prenotazioneDettaglio.id, 'Rifiutata', prenotazioneDettaglio.utenteEmail, prenotazioneDettaglio.aulaNome, prenotazioneDettaglio.data, prenotazioneDettaglio.fasce); setPrenotazioneDettaglio(null); }}>
                                   <Text style={styles.btnText}>{t('rifiuta', lang)}</Text>
                                 </TouchableOpacity>
                               </>
                             )}
-                            <TouchableOpacity style={styles.btnDelete} onPress={() => { eliminaPrenotazione(prenotazioneDettaglio.id); setPrenotazioneDettaglio(null); }}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.btnDelete} onPress={() => { eliminaPrenotazione(prenotazioneDettaglio.id); setPrenotazioneDettaglio(null); }}>
                               <Text style={[styles.btnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>{t('elimina', lang)}</Text>
                             </TouchableOpacity>
                             {prenotazioneDettaglio.gruppoRipetizione && (
-                              <TouchableOpacity style={styles.btnReject} onPress={() => { eliminaGruppoPrenotazioni(prenotazioneDettaglio.gruppoRipetizione); setPrenotazioneDettaglio(null); }}>
+                              <TouchableOpacity accessibilityRole="button" style={styles.btnReject} onPress={() => { eliminaGruppoPrenotazioni(prenotazioneDettaglio.gruppoRipetizione); setPrenotazioneDettaglio(null); }}>
                                 <Text style={styles.btnText}>{t('eliminaBlocco', lang)}</Text>
                               </TouchableOpacity>
                             )}
@@ -4668,7 +4729,7 @@ export default function App() {
               <Text style={[styles.sectionHeaderTitle, { marginBottom: 14 }]}>{t('navImpostazioni', lang)}</Text>
 
               {impostazioniVista !== 'menu' && (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={styles.backLinkRow}
                   onPress={() => {
                     if (impostazioniVista === 'auleSezione' || impostazioniVista === 'aulaStudio') {
@@ -4693,13 +4754,13 @@ export default function App() {
 
                   {/* Gruppo: Preferenze e notifiche (sempre visibile) */}
                   <View style={styles.settingsMenuGroup}>
-                    <TouchableOpacity style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('preferenze')}>
+                    <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('preferenze')}>
                       <Text style={styles.settingsMenuGroupTitolo}>{t('settingsGruppoPreferenze', lang)}</Text>
                       <Text style={styles.settingsMenuGroupChevron}>{gruppoImpostazioniAperto === 'preferenze' ? '⌄' : (isRTL ? '‹' : '›')}</Text>
                     </TouchableOpacity>
                     {gruppoImpostazioniAperto === 'preferenze' && (
                       <View style={[styles.settingsMenuList, styles.settingsMenuGroupContent]}>
-                        <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('preferenze')}>
+                        <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('preferenze')}>
                           <View style={styles.settingsMenuItemLeft}>
                             <Text style={styles.settingsMenuItemIcon}>⚙️</Text>
                             <Text style={styles.settingsMenuItemLabel}>{t('preferenze', lang)}</Text>
@@ -4707,7 +4768,7 @@ export default function App() {
                           <Text style={styles.settingsMenuItemChevron}>{isRTL ? '‹' : '›'}</Text>
                         </TouchableOpacity>
 
-                        <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('notifiche')}>
+                        <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('notifiche')}>
                           <View style={styles.settingsMenuItemLeft}>
                             <Text style={styles.settingsMenuItemIcon}>🔔</Text>
                             <Text style={styles.settingsMenuItemLabel}>{t('sezioneNotifiche', lang)}</Text>
@@ -4721,13 +4782,13 @@ export default function App() {
                   {/* Gruppo: Configurazione guidata (wizard) */}
                   {(canGestireClassi || canGestireAule || canGestireAulaStudio) && (
                     <View style={styles.settingsMenuGroup}>
-                      <TouchableOpacity style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('wizard')}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('wizard')}>
                         <Text style={styles.settingsMenuGroupTitolo}>{t('wizardConfigVoceMenu', lang)}</Text>
                         <Text style={styles.settingsMenuGroupChevron}>{gruppoImpostazioniAperto === 'wizard' ? '⌄' : (isRTL ? '‹' : '›')}</Text>
                       </TouchableOpacity>
                       {gruppoImpostazioniAperto === 'wizard' && (
                         <View style={[styles.settingsMenuList, styles.settingsMenuGroupContent]}>
-                          <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('wizardConfigurazione')}>
+                          <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('wizardConfigurazione')}>
                             <View style={styles.settingsMenuItemLeft}>
                               <Text style={styles.settingsMenuItemIcon}>🧭</Text>
                               <Text style={styles.settingsMenuItemLabel}>{t('wizardConfigVoceMenu', lang)}</Text>
@@ -4743,13 +4804,13 @@ export default function App() {
                       amministrativi IT/AR (solo gestore/segreteria/direzione), un solo titolo per entrambi
                       — spostato dalla barra in alto qui, dentro Impostazioni */}
                   <View style={styles.settingsMenuGroup}>
-                    <TouchableOpacity style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('manuali')}>
+                    <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('manuali')}>
                       <Text style={styles.settingsMenuGroupTitolo}>{t('manualiSceltaTitolo', lang)}</Text>
                       <Text style={styles.settingsMenuGroupChevron}>{gruppoImpostazioniAperto === 'manuali' ? '⌄' : (isRTL ? '‹' : '›')}</Text>
                     </TouchableOpacity>
                     {gruppoImpostazioniAperto === 'manuali' && (
                       <View style={[styles.settingsMenuList, styles.settingsMenuGroupContent]}>
-                        <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setShowManualiChoice(true)}>
+                        <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => setShowManualiChoice(true)}>
                           <View style={styles.settingsMenuItemLeft}>
                             <Text style={styles.settingsMenuItemIcon}>🧭</Text>
                             <Text style={styles.settingsMenuItemLabel}>{t('manualiSceltaTitolo', lang)}</Text>
@@ -4758,7 +4819,7 @@ export default function App() {
                         </TouchableOpacity>
 
                         {canGestireManuali && (
-                          <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('manuali')}>
+                          <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('manuali')}>
                             <View style={styles.settingsMenuItemLeft}>
                               <Text style={styles.settingsMenuItemIcon}>📖</Text>
                               <Text style={styles.settingsMenuItemLabel}>{t('menuManuali', lang)}</Text>
@@ -4773,14 +4834,14 @@ export default function App() {
                   {/* Gruppo: Utenti e permessi */}
                   {(canGestireUtenti || canGestireDominiEmail || canConfermareInsegnanti || userRole === 'gestore') && (
                     <View style={styles.settingsMenuGroup}>
-                      <TouchableOpacity style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('utenti')}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('utenti')}>
                         <Text style={styles.settingsMenuGroupTitolo}>{t('settingsGruppoUtenti', lang)}</Text>
                         <Text style={styles.settingsMenuGroupChevron}>{gruppoImpostazioniAperto === 'utenti' ? '⌄' : (isRTL ? '‹' : '›')}</Text>
                       </TouchableOpacity>
                       {gruppoImpostazioniAperto === 'utenti' && (
                         <View style={[styles.settingsMenuList, styles.settingsMenuGroupContent]}>
                           {canGestireUtenti && (
-                            <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('utenti')}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('utenti')}>
                               <View style={styles.settingsMenuItemLeft}>
                                 <Text style={styles.settingsMenuItemIcon}>👥</Text>
                                 <Text style={styles.settingsMenuItemLabel}>{t('listaAggiuntaUtenti', lang)}</Text>
@@ -4790,7 +4851,7 @@ export default function App() {
                           )}
 
                           {canConfermareInsegnanti && (
-                            <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('richiesteInsegnanti')}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('richiesteInsegnanti')}>
                               <View style={styles.settingsMenuItemLeft}>
                                 <Text style={styles.settingsMenuItemIcon}>🧑‍🏫</Text>
                                 <Text style={styles.settingsMenuItemLabel}>
@@ -4803,7 +4864,7 @@ export default function App() {
                           )}
 
                           {canGestireDominiEmail && (
-                            <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('domini')}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('domini')}>
                               <View style={styles.settingsMenuItemLeft}>
                                 <Text style={styles.settingsMenuItemIcon}>🌐</Text>
                                 <Text style={styles.settingsMenuItemLabel}>{t('permessiDomini', lang)}</Text>
@@ -4813,7 +4874,7 @@ export default function App() {
                           )}
 
                           {userRole === 'gestore' && (
-                            <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('avanzate')}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('avanzate')}>
                               <View style={styles.settingsMenuItemLeft}>
                                 <Text style={styles.settingsMenuItemIcon}>🔧</Text>
                                 <Text style={styles.settingsMenuItemLabel}>{t('impostazioniAvanzate', lang)}</Text>
@@ -4829,14 +4890,14 @@ export default function App() {
                   {/* Gruppo: Classi e aule */}
                   {(canGestireClassi || canGestireAule) && (
                     <View style={styles.settingsMenuGroup}>
-                      <TouchableOpacity style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('classiAule')}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('classiAule')}>
                         <Text style={styles.settingsMenuGroupTitolo}>{t('settingsGruppoClassiAule', lang)}</Text>
                         <Text style={styles.settingsMenuGroupChevron}>{gruppoImpostazioniAperto === 'classiAule' ? '⌄' : (isRTL ? '‹' : '›')}</Text>
                       </TouchableOpacity>
                       {gruppoImpostazioniAperto === 'classiAule' && (
                         <View style={[styles.settingsMenuList, styles.settingsMenuGroupContent]}>
                           {canGestireClassi && (
-                            <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('classi')}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('classi')}>
                               <View style={styles.settingsMenuItemLeft}>
                                 <Text style={styles.settingsMenuItemIcon}>📚</Text>
                                 <Text style={styles.settingsMenuItemLabel}>{t('classi', lang)}</Text>
@@ -4846,7 +4907,7 @@ export default function App() {
                           )}
 
                           {canGestireAule && (
-                            <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('aule')}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('aule')}>
                               <View style={styles.settingsMenuItemLeft}>
                                 <Text style={styles.settingsMenuItemIcon}>🏫</Text>
                                 <Text style={styles.settingsMenuItemLabel}>{lang === 'ar' ? 'القاعات' : 'Aule'}</Text>
@@ -4862,14 +4923,14 @@ export default function App() {
                   {/* Gruppo: Sicurezza e dati — blocco utenti, reset, esportazioni, registro attività */}
                   {(canGestireUtenti || canResettareDati || canEsportareUtentiPrenotazioni || canEsportarePrenotazioniSegnalazioni || canGestireAulaStudio || canVedereRegistroAttivita) && (
                     <View style={styles.settingsMenuGroup}>
-                      <TouchableOpacity style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('sicurezza')}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('sicurezza')}>
                         <Text style={styles.settingsMenuGroupTitolo}>{t('settingsGruppoSicurezza', lang)}</Text>
                         <Text style={styles.settingsMenuGroupChevron}>{gruppoImpostazioniAperto === 'sicurezza' ? '⌄' : (isRTL ? '‹' : '›')}</Text>
                       </TouchableOpacity>
                       {gruppoImpostazioniAperto === 'sicurezza' && (
                         <View style={[styles.settingsMenuList, styles.settingsMenuGroupContent]}>
                           {canResettareDati && (
-                            <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('reset')}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('reset')}>
                               <View style={styles.settingsMenuItemLeft}>
                                 <Text style={styles.settingsMenuItemIcon}>🗑️</Text>
                                 <Text style={styles.settingsMenuItemLabel}>{t('areaResetGestore', lang)}</Text>
@@ -4879,7 +4940,7 @@ export default function App() {
                           )}
 
                           {canGestireUtenti && (
-                            <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('blocca')}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('blocca')}>
                               <View style={styles.settingsMenuItemLeft}>
                                 <Text style={styles.settingsMenuItemIcon}>🚫</Text>
                                 <Text style={styles.settingsMenuItemLabel}>{t('areaBloccaGestore', lang)}</Text>
@@ -4889,7 +4950,7 @@ export default function App() {
                           )}
 
                           {(canEsportareUtentiPrenotazioni || canEsportarePrenotazioniSegnalazioni || canGestireAulaStudio) && (
-                            <TouchableOpacity style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('esporta')}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => setImpostazioniVista('esporta')}>
                               <View style={styles.settingsMenuItemLeft}>
                                 <Text style={styles.settingsMenuItemIcon}>📤</Text>
                                 <Text style={styles.settingsMenuItemLabel}>{t('areaEsportaGestore', lang)}</Text>
@@ -4899,7 +4960,7 @@ export default function App() {
                           )}
 
                           {canVedereRegistroAttivita && (
-                            <TouchableOpacity style={styles.settingsMenuItem} onPress={() => { setImpostazioniVista('registro'); caricaRegistroAttivita(); }}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => { setImpostazioniVista('registro'); caricaRegistroAttivita(); }}>
                               <View style={styles.settingsMenuItemLeft}>
                                 <Text style={styles.settingsMenuItemIcon}>📋</Text>
                                 <Text style={styles.settingsMenuItemLabel}>{t('registroAttivita', lang)}</Text>
@@ -4915,13 +4976,13 @@ export default function App() {
                   {/* Gruppo: Profili */}
                   {canVedereProfili && (
                     <View style={styles.settingsMenuGroup}>
-                      <TouchableOpacity style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('profili')}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuGroupHeader} onPress={() => apriGruppoImpostazioni('profili')}>
                         <Text style={styles.settingsMenuGroupTitolo}>{t('profili', lang)}</Text>
                         <Text style={styles.settingsMenuGroupChevron}>{gruppoImpostazioniAperto === 'profili' ? '⌄' : (isRTL ? '‹' : '›')}</Text>
                       </TouchableOpacity>
                       {gruppoImpostazioniAperto === 'profili' && (
                         <View style={[styles.settingsMenuList, styles.settingsMenuGroupContent]}>
-                          <TouchableOpacity style={styles.settingsMenuItem} onPress={() => { setImpostazioniVista('profili'); }}>
+                          <TouchableOpacity accessibilityRole="button" style={styles.settingsMenuItem} onPress={() => { setImpostazioniVista('profili'); }}>
                             <View style={styles.settingsMenuItemLeft}>
                               <Text style={styles.settingsMenuItemIcon}>📋</Text>
                               <Text style={styles.settingsMenuItemLabel}>{t('profili', lang)}</Text>
@@ -4946,7 +5007,7 @@ export default function App() {
                       const isAulaStudio = sez.speciale === 'aulaStudio';
                       return (
                         <View key={sez.id} style={[styles.settingsMenuItem, { flexDirection: 'column', alignItems: 'stretch', gap: 10 }]}>
-                          <TouchableOpacity
+                          <TouchableOpacity accessibilityRole="button"
                             style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
                             onPress={() => {
                               if (isAulaStudio) {
@@ -4964,23 +5025,23 @@ export default function App() {
                             <Text style={styles.settingsMenuItemChevron}>{isRTL ? '‹' : '›'}</Text>
                           </TouchableOpacity>
                           <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
-                            <TouchableOpacity style={styles.smallMoveBtn} onPress={() => spostaSezione(idx, 'su')} disabled={idx === 0}>
+                            <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'نقل لأعلى' : 'Sposta su'} style={styles.smallMoveBtn} onPress={() => spostaSezione(idx, 'su')} disabled={idx === 0}>
                               <Text style={[styles.btnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>▲</Text>
                             </TouchableOpacity>
-                            <TouchableOpacity style={styles.smallMoveBtn} onPress={() => spostaSezione(idx, 'giu')} disabled={idx === sezioniLista.length - 1}>
+                            <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'نقل لأسفل' : 'Sposta giù'} style={styles.smallMoveBtn} onPress={() => spostaSezione(idx, 'giu')} disabled={idx === sezioniLista.length - 1}>
                               <Text style={[styles.btnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>▼</Text>
                             </TouchableOpacity>
-                            <TouchableOpacity style={styles.smallEditBtn} onPress={() => apriModificaSezione(sez)}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.smallEditBtn} onPress={() => apriModificaSezione(sez)}>
                               <Text style={[styles.btnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>{t('modifica', lang)}</Text>
                             </TouchableOpacity>
                             {(() => {
                               const sospesa = isAulaStudio ? (!aulaStudioPrenotazioniAttive.medie && !aulaStudioPrenotazioniAttive.ipi) : sez.sospesa === true;
                               return (
-                                <TouchableOpacity
+                                <TouchableOpacity accessibilityRole="button"
                                   style={[styles.smallMoveBtn, sospesa && { backgroundColor: colors.danger }]}
                                   onPress={() => (isAulaStudio ? impostaSospensioneAulaStudio(!sospesa) : impostaSospensione('sezioni', sez.id, sez.nome, !sospesa))}
                                 >
-                                  <Text style={[styles.btnText, { color: sospesa ? '#FFFFFF' : (isDarkMode ? '#F8FAFC' : '#0F172A') }]}>
+                                  <Text style={[styles.btnText, { color: sospesa ? colors.testoSuStato : (isDarkMode ? '#F8FAFC' : '#0F172A') }]}>
                                     {sospesa ? `⏸ ${t('riattivaPrenotazioni', lang)}` : t('sospendiPrenotazioni', lang)}
                                   </Text>
                                 </TouchableOpacity>
@@ -4992,12 +5053,12 @@ export default function App() {
                             ] as const).map(([campo, etichetta]) => {
                               const nascosta = sez[campo] === true;
                               return (
-                                <TouchableOpacity
+                                <TouchableOpacity accessibilityRole="button"
                                   key={campo}
                                   style={[styles.smallMoveBtn, nascosta && { backgroundColor: colors.danger }]}
                                   onPress={() => impostaVisibilitaSezione(sez, campo, !nascosta)}
                                 >
-                                  <Text style={[styles.btnText, { color: nascosta ? '#FFFFFF' : (isDarkMode ? '#F8FAFC' : '#0F172A') }]}>
+                                  <Text style={[styles.btnText, { color: nascosta ? colors.testoSuStato : (isDarkMode ? '#F8FAFC' : '#0F172A') }]}>
                                     {nascosta
                                       ? `🚫 ${etichetta}: ${lang === 'ar' ? 'مخفية' : 'nascosta'}`
                                       : `👁 ${etichetta}: ${lang === 'ar' ? 'ظاهرة' : 'la vedono'}`}
@@ -5006,7 +5067,7 @@ export default function App() {
                               );
                             })}
                             {!isAulaStudio && !sez.chiave && (
-                              <TouchableOpacity style={styles.smallDeleteBtn} onPress={() => eliminaSezione(sez.id)}>
+                              <TouchableOpacity accessibilityRole="button" style={styles.smallDeleteBtn} onPress={() => eliminaSezione(sez.id)}>
                                 <Text style={styles.btnText}>{t('elimina', lang)}</Text>
                               </TouchableOpacity>
                             )}
@@ -5015,7 +5076,7 @@ export default function App() {
                       );
                     })}
                   </View>
-                  <TouchableOpacity style={[styles.addButton, { marginTop: 14, alignSelf: isRTL ? 'flex-end' : 'flex-start' }]} onPress={() => setModalNuovaSezione(true)}>
+                  <TouchableOpacity accessibilityRole="button" style={[styles.addButton, { marginTop: 14, alignSelf: isRTL ? 'flex-end' : 'flex-start' }]} onPress={() => setModalNuovaSezione(true)}>
                     <Text style={styles.addButtonText}>{t('aggiungiSezione', lang)}</Text>
                   </TouchableOpacity>
                 </>
@@ -5037,27 +5098,27 @@ export default function App() {
                         <Text style={styles.aulaDesc}>{t('capienza', lang)}: {numArabo(aula.capienza, lang)}</Text>
                       </View>
                       <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <TouchableOpacity style={styles.smallMoveBtn} onPress={() => spostaAula(aula.id, 'su')} disabled={idx === 0}>
+                        <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'نقل لأعلى' : 'Sposta su'} style={styles.smallMoveBtn} onPress={() => spostaAula(aula.id, 'su')} disabled={idx === 0}>
                           <Text style={[styles.btnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>▲</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={styles.smallMoveBtn} onPress={() => spostaAula(aula.id, 'giu')} disabled={idx === arr.length - 1}>
+                        <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'نقل لأسفل' : 'Sposta giù'} style={styles.smallMoveBtn} onPress={() => spostaAula(aula.id, 'giu')} disabled={idx === arr.length - 1}>
                           <Text style={[styles.btnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>▼</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={styles.smallEditBtn} onPress={() => apriModificaAula(aula)}>
+                        <TouchableOpacity accessibilityRole="button" style={styles.smallEditBtn} onPress={() => apriModificaAula(aula)}>
                           <Text style={[styles.btnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>{t('modifica', lang)}</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={styles.smallMoveBtn} onPress={() => apriBloccaAula(aula)}>
+                        <TouchableOpacity accessibilityRole="button" style={styles.smallMoveBtn} onPress={() => apriBloccaAula(aula)}>
                           <Text style={[styles.btnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>{t('bloccaAula', lang)}</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           style={[styles.smallMoveBtn, aula.sospesa === true && { backgroundColor: colors.danger }]}
                           onPress={() => impostaSospensione('aule', aula.id, aula.nome, aula.sospesa !== true)}
                         >
-                          <Text style={[styles.btnText, { color: aula.sospesa === true ? '#FFFFFF' : (isDarkMode ? '#F8FAFC' : '#0F172A') }]}>
+                          <Text style={[styles.btnText, { color: aula.sospesa === true ? colors.testoSuStato : (isDarkMode ? '#F8FAFC' : '#0F172A') }]}>
                             {aula.sospesa === true ? `⏸ ${t('riattivaPrenotazioni', lang)}` : t('sospendiPrenotazioni', lang)}
                           </Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={styles.smallDeleteBtn} onPress={() => eliminaAula(aula.id)}>
+                        <TouchableOpacity accessibilityRole="button" style={styles.smallDeleteBtn} onPress={() => eliminaAula(aula.id)}>
                           <Text style={styles.btnText}>{t('elimina', lang)}</Text>
                         </TouchableOpacity>
                       </View>
@@ -5070,21 +5131,21 @@ export default function App() {
                         <Text style={styles.aulaDesc}>{t('classiVoce', lang)}</Text>
                       </View>
                       <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                        <TouchableOpacity style={styles.smallMoveBtn} onPress={() => apriBloccaAula(aula)}>
+                        <TouchableOpacity accessibilityRole="button" style={styles.smallMoveBtn} onPress={() => apriBloccaAula(aula)}>
                           <Text style={[styles.btnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>{t('bloccaAula', lang)}</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           style={[styles.smallMoveBtn, aula.sospesa === true && { backgroundColor: colors.danger }]}
                           onPress={() => impostaSospensione('classi', aula.classeId, aula.nome, aula.sospesa !== true)}
                         >
-                          <Text style={[styles.btnText, { color: aula.sospesa === true ? '#FFFFFF' : (isDarkMode ? '#F8FAFC' : '#0F172A') }]}>
+                          <Text style={[styles.btnText, { color: aula.sospesa === true ? colors.testoSuStato : (isDarkMode ? '#F8FAFC' : '#0F172A') }]}>
                             {aula.sospesa === true ? `⏸ ${t('riattivaPrenotazioni', lang)}` : t('sospendiPrenotazioni', lang)}
                           </Text>
                         </TouchableOpacity>
                       </View>
                     </View>
                   ))}
-                  <TouchableOpacity style={[styles.addButton, { alignSelf: isRTL ? 'flex-end' : 'flex-start', marginTop: 4 }]} onPress={apriNuovaAula}>
+                  <TouchableOpacity accessibilityRole="button" style={[styles.addButton, { alignSelf: isRTL ? 'flex-end' : 'flex-start', marginTop: 4 }]} onPress={apriNuovaAula}>
                     <Text style={styles.addButtonText}>{t('aggiungiAula', lang)}</Text>
                   </TouchableOpacity>
                 </View>
@@ -5140,7 +5201,7 @@ export default function App() {
                 <View style={[styles.settingsCard, styles.settingsCardNarrow]}>
                   <Text style={styles.settingsCardTitle}>{t('preferenze', lang)}</Text>
                   <Text style={[styles.label, { marginBottom: 8, marginTop: 0 }]}>{t('aspetto', lang)}</Text>
-                  <TouchableOpacity style={styles.checkboxRow} onPress={() => setIsDarkMode(!isDarkMode)}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.checkboxRow} onPress={cambiaTema}>
                     <View style={[styles.checkboxBox, isDarkMode && styles.checkboxBoxChecked]}>
                       {isDarkMode && <Text style={styles.checkboxCheckmark}>✓</Text>}
                     </View>
@@ -5149,10 +5210,10 @@ export default function App() {
 
                   <Text style={[styles.label, { marginTop: 14, marginBottom: 8 }]}>{t('lingua', lang)}</Text>
                   <View style={{ flexDirection: 'row', gap: 8 }}>
-                    <TouchableOpacity style={[styles.tabButton, lang === 'it' && styles.tabButtonActive]} onPress={() => setLang('it')}>
+                    <TouchableOpacity accessibilityRole="button" style={[styles.tabButton, lang === 'it' && styles.tabButtonActive]} onPress={() => setLang('it')}>
                       <Text style={[styles.tabButtonText, lang === 'it' && styles.tabButtonTextActive]}>Italiano</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={[styles.tabButton, lang === 'ar' && styles.tabButtonActive]} onPress={() => setLang('ar')}>
+                    <TouchableOpacity accessibilityRole="button" style={[styles.tabButton, lang === 'ar' && styles.tabButtonActive]} onPress={() => setLang('ar')}>
                       <Text style={[styles.tabButtonText, lang === 'ar' && styles.tabButtonTextActive]}>العربية</Text>
                     </TouchableOpacity>
                   </View>
@@ -5160,7 +5221,7 @@ export default function App() {
                   {Platform.OS !== 'web' && (
                     <>
                       <Text style={[styles.label, { marginTop: 14, marginBottom: 8 }]}>{t('sbloccoImpronta', lang)}</Text>
-                      <TouchableOpacity style={styles.checkboxRow} onPress={toggleBiometrico}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.checkboxRow} onPress={toggleBiometrico}>
                         <View style={[styles.checkboxBox, biometricoAttivo && styles.checkboxBoxChecked]}>
                           {biometricoAttivo && <Text style={styles.checkboxCheckmark}>✓</Text>}
                         </View>
@@ -5193,7 +5254,7 @@ export default function App() {
                         <Text style={styles.notificheGruppoTitolo}>{t('gruppoNotifichePrenotazione', lang)}</Text>
                         {categoriePrenotazione.map((cat) => (
                           <View key={cat.key}>
-                            <TouchableOpacity style={styles.checkboxRow} onPress={() => toggleNotifica(cat.key)}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.checkboxRow} onPress={() => toggleNotifica(cat.key)}>
                               <View style={[styles.checkboxBox, notifichePrefs[cat.key] && styles.checkboxBoxChecked]}>
                                 {notifichePrefs[cat.key] && <Text style={styles.checkboxCheckmark}>✓</Text>}
                               </View>
@@ -5209,7 +5270,7 @@ export default function App() {
                         <Text style={styles.notificheGruppoTitolo}>{t('gruppoNotificheManutenzione', lang)}</Text>
                         {categorieManutenzione.map((cat) => (
                           <View key={cat.key}>
-                            <TouchableOpacity style={styles.checkboxRow} onPress={() => toggleNotifica(cat.key)}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.checkboxRow} onPress={() => toggleNotifica(cat.key)}>
                               <View style={[styles.checkboxBox, notifichePrefs[cat.key] && styles.checkboxBoxChecked]}>
                                 {notifichePrefs[cat.key] && <Text style={styles.checkboxCheckmark}>✓</Text>}
                               </View>
@@ -5225,7 +5286,7 @@ export default function App() {
                         <Text style={styles.notificheGruppoTitolo}>{t('gruppoNotificheAulaStudio', lang)}</Text>
                         {categorieAulaStudio.map((cat) => (
                           <View key={cat.key}>
-                            <TouchableOpacity style={styles.checkboxRow} onPress={() => toggleNotifica(cat.key)}>
+                            <TouchableOpacity accessibilityRole="button" style={styles.checkboxRow} onPress={() => toggleNotifica(cat.key)}>
                               <View style={[styles.checkboxBox, notifichePrefs[cat.key] && styles.checkboxBoxChecked]}>
                                 {notifichePrefs[cat.key] && <Text style={styles.checkboxCheckmark}>✓</Text>}
                               </View>
@@ -5247,7 +5308,7 @@ export default function App() {
               {impostazioniVista === 'utenti' && canGestireUtenti && (
                 <View style={styles.settingsCard}>
                   <Text style={styles.settingsCardTitle}>{t('listaAggiuntaUtenti', lang)}</Text>
-                  <TextInput
+                  <TextInput accessibilityLabel={t('cercaUtente', lang)}
                     style={[styles.input, { marginBottom: 16 }]}
                     placeholder={t('cercaUtente', lang)}
                     placeholderTextColor={colors.placeholder}
@@ -5255,7 +5316,7 @@ export default function App() {
                     onChangeText={setCercaUtenteQuery}
                   />
 
-                  <TouchableOpacity style={[styles.addButton, { alignSelf: 'flex-start', marginBottom: 16 }]} onPress={() => { setNuovoUtenteRuolo('utente'); setNuovoRuoloPersonalizzatoAttivo(false); setModalAggiungiUtente(true); }}>
+                  <TouchableOpacity accessibilityRole="button" style={[styles.addButton, { alignSelf: 'flex-start', marginBottom: 16 }]} onPress={() => { setNuovoUtenteRuolo('utente'); setNuovoRuoloPersonalizzatoAttivo(false); setModalAggiungiUtente(true); }}>
                     <Text style={styles.addButtonText}>{t('aggiungiUtente', lang)}</Text>
                   </TouchableOpacity>
 
@@ -5275,7 +5336,7 @@ export default function App() {
                           )}
                         </View>
                         {utentiFiltrati.map((u, idx) => (
-                          <TouchableOpacity key={u.id} style={[styles.tableRow, idx % 2 === 1 && styles.tableRowAlt]} onPress={() => setUtenteDettaglioTarget(u)}>
+                          <TouchableOpacity accessibilityRole="button" key={u.id} style={[styles.tableRow, idx % 2 === 1 && styles.tableRowAlt]} onPress={() => setUtenteDettaglioTarget(u)}>
                             {/* MODIFICATO: su Android questa tabella non ha scroll orizzontale
                                 (vedi ScrollView sotto) e la colonna Email è stretta — con
                                 "numberOfLines={1}" gli indirizzi email più lunghi venivano
@@ -5321,10 +5382,10 @@ export default function App() {
                           )}
                         </View>
                         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                          <TouchableOpacity style={styles.primaryButtonSmall} onPress={() => decidiRichiestaInsegnante(u, true)}>
+                          <TouchableOpacity accessibilityRole="button" style={styles.primaryButtonSmall} onPress={() => decidiRichiestaInsegnante(u, true)}>
                             <Text style={styles.buttonTextSmall}>{lang === 'ar' ? 'تأكيد كمعلم' : 'Conferma insegnante'}</Text>
                           </TouchableOpacity>
-                          <TouchableOpacity style={styles.smallDeleteBtn} onPress={() => decidiRichiestaInsegnante(u, false)}>
+                          <TouchableOpacity accessibilityRole="button" style={styles.smallDeleteBtn} onPress={() => decidiRichiestaInsegnante(u, false)}>
                             <Text style={styles.btnText}>{lang === 'ar' ? 'رفض' : 'Rifiuta'}</Text>
                           </TouchableOpacity>
                         </View>
@@ -5339,8 +5400,8 @@ export default function App() {
                 <View style={styles.settingsCard}>
                   <Text style={styles.settingsCardTitle}>{t('permessiDomini', lang)}</Text>
                   <View style={styles.formRow}>
-                    <TextInput style={[styles.input, { flex: 1 }]} placeholder="es. bearzi.it" placeholderTextColor={colors.placeholder} autoCapitalize="none" value={nuovoDominio} onChangeText={setNuovoDominio} />
-                    <TouchableOpacity style={styles.addButton} onPress={aggiungiDominio}>
+                    <TextInput accessibilityLabel="es. bearzi.it" style={[styles.input, { flex: 1 }]} placeholder="es. bearzi.it" placeholderTextColor={colors.placeholder} autoCapitalize="none" value={nuovoDominio} onChangeText={setNuovoDominio} />
+                    <TouchableOpacity accessibilityRole="button" style={styles.addButton} onPress={aggiungiDominio}>
                       <Text style={styles.addButtonText}>{t('aggiungiDominio', lang)}</Text>
                     </TouchableOpacity>
                   </View>
@@ -5350,7 +5411,7 @@ export default function App() {
                   {dominiLista.map((d) => (
                     <View key={d.id} style={styles.rowBetween}>
                       <Text style={styles.infoText}>@{d.domain}</Text>
-                      <TouchableOpacity style={styles.smallDeleteBtn} onPress={() => rimuoviDominio(d.id)}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.smallDeleteBtn} onPress={() => rimuoviDominio(d.id)}>
                         <Text style={styles.btnText}>{t('rimuovi', lang)}</Text>
                       </TouchableOpacity>
                     </View>
@@ -5364,7 +5425,7 @@ export default function App() {
                   <Text style={styles.settingsCardTitle}>{t('gestioneClassi', lang)}</Text>
 
                   <View style={{ flexDirection: 'row', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       style={[
                         styles.editToggleBtn,
                         { backgroundColor: modalitaModificaClassi ? colors.success : colors.primary }
@@ -5373,7 +5434,7 @@ export default function App() {
                     >
                       <Text style={styles.editToggleBtnText}>{modalitaModificaClassi ? `✓ ${t('fine', lang)}` : `✎ ${t('modifica', lang)}`}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       style={[styles.editToggleBtn, { backgroundColor: colors.primary }]}
                       onPress={() => {
                         if (mostraFormAggiungiClasse && !classeInModifica) {
@@ -5392,20 +5453,20 @@ export default function App() {
                   {mostraFormAggiungiClasse && (
                     <View style={styles.formRow}>
                       <View style={{ flexDirection: 'row', gap: 8, marginRight: 8 }}>
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           style={[styles.editToggleBtn, { backgroundColor: nuovaClasseTipo === 'medie' ? colors.primary : colors.surfaceAlt }]}
                           onPress={() => setNuovaClasseTipo('medie')}
                         >
                           <Text style={[styles.editToggleBtnText, { color: nuovaClasseTipo === 'medie' ? colors.primaryText : colors.textMain }]}>{t('aulaStudioTipoMedie', lang)}</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           style={[styles.editToggleBtn, { backgroundColor: nuovaClasseTipo === 'ipi' ? colors.primary : colors.surfaceAlt }]}
                           onPress={() => setNuovaClasseTipo('ipi')}
                         >
                           <Text style={[styles.editToggleBtnText, { color: nuovaClasseTipo === 'ipi' ? colors.primaryText : colors.textMain }]}>{t('aulaStudioTipoIpi', lang)}</Text>
                         </TouchableOpacity>
                       </View>
-                      <TextInput
+                      <TextInput accessibilityLabel={t('nomeClasse', lang)}
                         style={[styles.input, { flex: 1 }]}
                         placeholder={t('nomeClasse', lang)}
                         placeholderTextColor={colors.placeholder}
@@ -5413,7 +5474,7 @@ export default function App() {
                         value={nuovaClasseNome}
                         onChangeText={setNuovaClasseNome}
                       />
-                      <TextInput
+                      <TextInput accessibilityLabel={t('capienza', lang)}
                         style={[styles.input, { width: 110 }]}
                         placeholder={t('capienza', lang)}
                         placeholderTextColor={colors.placeholder}
@@ -5425,7 +5486,7 @@ export default function App() {
                         <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
                           <Text style={styles.infoTextSmall}>{t('annoClasse', lang)}</Text>
                           {['', '1', '2', '3'].map((a) => (
-                            <TouchableOpacity
+                            <TouchableOpacity accessibilityRole="button"
                               key={a || 'auto'}
                               style={[styles.editToggleBtn, { backgroundColor: nuovaClasseAnno === a ? colors.primary : colors.surfaceAlt }]}
                               onPress={() => setNuovaClasseAnno(a)}
@@ -5437,15 +5498,15 @@ export default function App() {
                       )}
                       {classeInModifica ? (
                         <>
-                          <TouchableOpacity style={styles.addButton} onPress={aggiungiClasse}>
+                          <TouchableOpacity accessibilityRole="button" style={styles.addButton} onPress={aggiungiClasse}>
                             <Text style={styles.addButtonText}>{t('salvaClasse', lang)}</Text>
                           </TouchableOpacity>
-                          <TouchableOpacity style={styles.smallEditBtn} onPress={annullaModificaClasse}>
+                          <TouchableOpacity accessibilityRole="button" style={styles.smallEditBtn} onPress={annullaModificaClasse}>
                             <Text style={[styles.btnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>{t('annullaModifica', lang)}</Text>
                           </TouchableOpacity>
                         </>
                       ) : (
-                        <TouchableOpacity style={styles.addButton} onPress={aggiungiClasse}>
+                        <TouchableOpacity accessibilityRole="button" style={styles.addButton} onPress={aggiungiClasse}>
                           <Text style={styles.addButtonText}>{t('aggiungiClasse', lang)}</Text>
                         </TouchableOpacity>
                       )}
@@ -5464,10 +5525,10 @@ export default function App() {
                       <Text style={[styles.sectionHeaderTitle, { fontSize: 15, marginBottom: 8 }]}>{gruppo.titolo}</Text>
                       {gruppo.chiave === 'altro' && modalitaModificaClassi && (
                         <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-                          <TouchableOpacity style={styles.smallEditBtn} onPress={() => classificaClassiNonAssegnate('medie')}>
+                          <TouchableOpacity accessibilityRole="button" style={styles.smallEditBtn} onPress={() => classificaClassiNonAssegnate('medie')}>
                             <Text style={styles.btnText}>{t('classificaComeMedie', lang)}</Text>
                           </TouchableOpacity>
-                          <TouchableOpacity style={styles.smallEditBtn} onPress={() => classificaClassiNonAssegnate('ipi')}>
+                          <TouchableOpacity accessibilityRole="button" style={styles.smallEditBtn} onPress={() => classificaClassiNonAssegnate('ipi')}>
                             <Text style={styles.btnText}>{t('classificaComeIpi', lang)}</Text>
                           </TouchableOpacity>
                         </View>
@@ -5478,10 +5539,10 @@ export default function App() {
                             <Text style={styles.classeCardNome} numberOfLines={1}>{gruppo.chiave === 'medie' ? nomeClasseVisibile(c.nome) : c.nome}</Text>
                             {modalitaModificaClassi && (
                               <View style={styles.classeCardAzioni}>
-                                <TouchableOpacity style={styles.classeCardBtnModifica} onPress={() => avviaModificaClasse(c)}>
+                                <TouchableOpacity accessibilityRole="button" style={styles.classeCardBtnModifica} onPress={() => avviaModificaClasse(c)}>
                                   <Text style={styles.classeCardBtnModificaText}>{t('modifica', lang)}</Text>
                                 </TouchableOpacity>
-                                <TouchableOpacity style={styles.classeCardBtnRimuovi} onPress={() => eliminaClasse(c.id)}>
+                                <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} style={styles.classeCardBtnRimuovi} onPress={() => eliminaClasse(c.id)}>
                                   <Text style={styles.classeCardBtnRimuoviText}>✕</Text>
                                 </TouchableOpacity>
                               </View>
@@ -5497,17 +5558,17 @@ export default function App() {
               {/* Sottovista: Reset */}
               {impostazioniVista === 'reset' && canResettareDati && (
                 <View style={styles.resetPanelCard}>
-                  <Text style={[styles.aulaTitle, { color: colors.primary, marginBottom: 14 }]}>{t('areaResetGestore', lang)}</Text>
+                  <Text style={[styles.aulaTitle, { color: colors.accento, marginBottom: 14 }]}>{t('areaResetGestore', lang)}</Text>
 
                   <Text style={[styles.label, { marginBottom: 10 }]}>{t('resetSceltaTipo', lang)}</Text>
                   <View style={{ flexDirection: 'row', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       style={[styles.tabButton, resetTipoSelezionato === 'prenotazioni' && styles.tabButtonActive]}
                       onPress={() => setResetTipoSelezionato('prenotazioni')}
                     >
                       <Text style={[styles.tabButtonText, resetTipoSelezionato === 'prenotazioni' && styles.tabButtonTextActive]}>{t('resetTipoPrenotazioni', lang)}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       style={[styles.tabButton, resetTipoSelezionato === 'manutenzione' && styles.tabButtonActive]}
                       onPress={() => setResetTipoSelezionato('manutenzione')}
                     >
@@ -5520,10 +5581,10 @@ export default function App() {
                     <>
                       <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaModalitaReset', lang)}</Text>
                       <View style={{ flexDirection: 'row', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
-                        <TouchableOpacity style={[styles.tabButton, resetModalita === 'mensile' && styles.tabButtonActive]} onPress={() => setResetModalita('mensile')}>
+                        <TouchableOpacity accessibilityRole="button" style={[styles.tabButton, resetModalita === 'mensile' && styles.tabButtonActive]} onPress={() => setResetModalita('mensile')}>
                           <Text style={[styles.tabButtonText, resetModalita === 'mensile' && styles.tabButtonTextActive]}>{t('mensile', lang)}</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.tabButton, resetModalita === 'annuale' && styles.tabButtonActive]} onPress={() => setResetModalita('annuale')}>
+                        <TouchableOpacity accessibilityRole="button" style={[styles.tabButton, resetModalita === 'annuale' && styles.tabButtonActive]} onPress={() => setResetModalita('annuale')}>
                           <Text style={[styles.tabButtonText, resetModalita === 'annuale' && styles.tabButtonTextActive]}>{t('annuale', lang)}</Text>
                         </TouchableOpacity>
                       </View>
@@ -5531,7 +5592,7 @@ export default function App() {
                       {resetModalita === 'mensile' ? (
                         <View style={{ marginBottom: 16 }}>
                           <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaMese', lang)}</Text>
-                          <TouchableOpacity style={styles.dropdownTrigger} onPress={() => setResetMeseDropdownAperto(true)}>
+                          <TouchableOpacity accessibilityRole="button" style={styles.dropdownTrigger} onPress={() => setResetMeseDropdownAperto(true)}>
                             <Text style={styles.dropdownTriggerText}>{formattaMeseAnno(resetMeseSelezionato, lang)}</Text>
                             <Text style={styles.dropdownArrow}>▼</Text>
                           </TouchableOpacity>
@@ -5543,7 +5604,7 @@ export default function App() {
                                   const ym = `${annoCorrente}-${m}`;
                                   const attivo = resetMeseSelezionato === ym;
                                   return (
-                                    <TouchableOpacity key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setResetMeseSelezionato(ym); setResetMeseDropdownAperto(false); }}>
+                                    <TouchableOpacity accessibilityRole="button" key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setResetMeseSelezionato(ym); setResetMeseDropdownAperto(false); }}>
                                       <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{formattaMeseAnno(ym, lang)}</Text>
                                     </TouchableOpacity>
                                   );
@@ -5555,7 +5616,7 @@ export default function App() {
                       ) : (
                         <View style={{ marginBottom: 16 }}>
                           <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaAnno', lang)}</Text>
-                          <TextInput
+                          <TextInput accessibilityLabel="2026"
                             style={styles.input}
                             placeholder="2026"
                             placeholderTextColor={colors.placeholder}
@@ -5566,8 +5627,8 @@ export default function App() {
                         </View>
                       )}
 
-                      <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.danger, marginTop: 8 }]} onPress={eseguiResetPrenotazioni}>
-                        <Text style={[styles.buttonText, { color: '#FFFFFF' }]}>{t('eseguiReset', lang)}</Text>
+                      <TouchableOpacity accessibilityRole="button" style={[styles.primaryButton, { backgroundColor: colors.danger, marginTop: 8 }]} onPress={eseguiResetPrenotazioni}>
+                        <Text style={[styles.buttonText, { color: colors.testoSuStato }]}>{t('eseguiReset', lang)}</Text>
                       </TouchableOpacity>
                     </>
                   ) : (
@@ -5575,10 +5636,10 @@ export default function App() {
                     <>
                       <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaModalitaReset', lang)}</Text>
                       <View style={{ flexDirection: 'row', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
-                        <TouchableOpacity style={[styles.tabButton, archivioManutenzioneModalita === 'mensile' && styles.tabButtonActive]} onPress={() => setArchivioManutenzioneModalita('mensile')}>
+                        <TouchableOpacity accessibilityRole="button" style={[styles.tabButton, archivioManutenzioneModalita === 'mensile' && styles.tabButtonActive]} onPress={() => setArchivioManutenzioneModalita('mensile')}>
                           <Text style={[styles.tabButtonText, archivioManutenzioneModalita === 'mensile' && styles.tabButtonTextActive]}>{t('mensile', lang)}</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.tabButton, archivioManutenzioneModalita === 'annuale' && styles.tabButtonActive]} onPress={() => setArchivioManutenzioneModalita('annuale')}>
+                        <TouchableOpacity accessibilityRole="button" style={[styles.tabButton, archivioManutenzioneModalita === 'annuale' && styles.tabButtonActive]} onPress={() => setArchivioManutenzioneModalita('annuale')}>
                           <Text style={[styles.tabButtonText, archivioManutenzioneModalita === 'annuale' && styles.tabButtonTextActive]}>{t('annuale', lang)}</Text>
                         </TouchableOpacity>
                       </View>
@@ -5586,7 +5647,7 @@ export default function App() {
                       {archivioManutenzioneModalita === 'mensile' ? (
                         <View style={{ marginBottom: 16 }}>
                           <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaMese', lang)}</Text>
-                          <TouchableOpacity style={styles.dropdownTrigger} onPress={() => setArchivioManutenzioneMeseDropdownAperto(true)}>
+                          <TouchableOpacity accessibilityRole="button" style={styles.dropdownTrigger} onPress={() => setArchivioManutenzioneMeseDropdownAperto(true)}>
                             <Text style={styles.dropdownTriggerText}>{formattaMeseAnno(archivioManutenzioneMeseSelezionato, lang)}</Text>
                             <Text style={styles.dropdownArrow}>▼</Text>
                           </TouchableOpacity>
@@ -5599,7 +5660,7 @@ export default function App() {
                                     const ym = `${annoCorrente}-${m}`;
                                     const attivo = archivioManutenzioneMeseSelezionato === ym;
                                     return (
-                                      <TouchableOpacity key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setArchivioManutenzioneMeseSelezionato(ym); setArchivioManutenzioneMeseDropdownAperto(false); }}>
+                                      <TouchableOpacity accessibilityRole="button" key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setArchivioManutenzioneMeseSelezionato(ym); setArchivioManutenzioneMeseDropdownAperto(false); }}>
                                         <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{formattaMeseAnno(ym, lang)}</Text>
                                       </TouchableOpacity>
                                     );
@@ -5612,7 +5673,7 @@ export default function App() {
                       ) : (
                         <View style={{ marginBottom: 16 }}>
                           <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaAnno', lang)}</Text>
-                          <TextInput
+                          <TextInput accessibilityLabel="2026"
                             style={styles.input}
                             placeholder="2026"
                             placeholderTextColor={colors.placeholder}
@@ -5623,15 +5684,15 @@ export default function App() {
                         </View>
                       )}
 
-                      <TouchableOpacity style={styles.checkboxRow} onPress={() => setArchivioManutenzioneIncludiNonRisolte(!archivioManutenzioneIncludiNonRisolte)}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.checkboxRow} onPress={() => setArchivioManutenzioneIncludiNonRisolte(!archivioManutenzioneIncludiNonRisolte)}>
                         <View style={[styles.checkboxBox, archivioManutenzioneIncludiNonRisolte && styles.checkboxBoxChecked]}>
                           {archivioManutenzioneIncludiNonRisolte && <Text style={styles.checkboxCheckmark}>✓</Text>}
                         </View>
                         <Text style={styles.checkboxLabel}>{t('eliminaAncheNonRisolte', lang)}</Text>
                       </TouchableOpacity>
 
-                      <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.danger, marginTop: 8 }]} onPress={eliminaArchivioManutenzione}>
-                        <Text style={[styles.buttonText, { color: '#FFFFFF' }]}>{t('eseguiResetManutenzione', lang)}</Text>
+                      <TouchableOpacity accessibilityRole="button" style={[styles.primaryButton, { backgroundColor: colors.danger, marginTop: 8 }]} onPress={eliminaArchivioManutenzione}>
+                        <Text style={[styles.buttonText, { color: colors.testoSuStato }]}>{t('eseguiResetManutenzione', lang)}</Text>
                       </TouchableOpacity>
                     </>
                   )}
@@ -5661,10 +5722,10 @@ export default function App() {
 
                 return (
                   <View style={styles.resetPanelCard}>
-                    <Text style={[styles.aulaTitle, { color: colors.primary, marginBottom: 14 }]}>{t('areaBloccaGestore', lang)}</Text>
+                    <Text style={[styles.aulaTitle, { color: colors.accento, marginBottom: 14 }]}>{t('areaBloccaGestore', lang)}</Text>
 
                     <Text style={[styles.label, { marginBottom: 10 }]}>{t('cercaUtente', lang)}</Text>
-                    <TextInput
+                    <TextInput accessibilityLabel={t('cercaUtenteBlocco', lang)}
                       style={styles.input}
                       placeholder={t('cercaUtenteBlocco', lang)}
                       placeholderTextColor={colors.placeholder}
@@ -5682,7 +5743,7 @@ export default function App() {
                               <Text style={styles.dropdownOptionText}>{u.nome}</Text>
                               <Text style={{ color: colors.textMuted, fontSize: 12 }}>{u.email}</Text>
                             </View>
-                            <TouchableOpacity
+                            <TouchableOpacity accessibilityRole="button"
                               style={[styles.excelDeleteBtn, { backgroundColor: u.bloccato ? colors.success : colors.danger, margin: 0 }]}
                               onPress={() => eseguiBloccoSingolo(u, !u.bloccato)}
                             >
@@ -5695,13 +5756,13 @@ export default function App() {
 
                     <Text style={[styles.label, { marginBottom: 10 }]}>{t('bloccaSceltaModalita', lang)}</Text>
                     <View style={{ flexDirection: 'row', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         style={[styles.tabButton, bloccaModalita === 'mensile' && styles.tabButtonActive]}
                         onPress={() => setBloccaModalita('mensile')}
                       >
                         <Text style={[styles.tabButtonText, bloccaModalita === 'mensile' && styles.tabButtonTextActive]}>{t('mensile', lang)}</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         style={[styles.tabButton, bloccaModalita === 'annuale' && styles.tabButtonActive]}
                         onPress={() => setBloccaModalita('annuale')}
                       >
@@ -5712,7 +5773,7 @@ export default function App() {
                     {bloccaModalita === 'mensile' ? (
                       <View style={{ marginBottom: 16 }}>
                         <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaMese', lang)}</Text>
-                        <TouchableOpacity style={styles.dropdownTrigger} onPress={() => setBloccaMeseDropdownAperto(true)}>
+                        <TouchableOpacity accessibilityRole="button" style={styles.dropdownTrigger} onPress={() => setBloccaMeseDropdownAperto(true)}>
                           <Text style={styles.dropdownTriggerText}>{formattaMeseAnno(bloccaMeseSelezionato, lang)}</Text>
                           <Text style={styles.dropdownArrow}>▼</Text>
                         </TouchableOpacity>
@@ -5725,7 +5786,7 @@ export default function App() {
                                   const ym = `${annoCorrente}-${m}`;
                                   const attivo = bloccaMeseSelezionato === ym;
                                   return (
-                                    <TouchableOpacity key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setBloccaMeseSelezionato(ym); setBloccaMeseDropdownAperto(false); }}>
+                                    <TouchableOpacity accessibilityRole="button" key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setBloccaMeseSelezionato(ym); setBloccaMeseDropdownAperto(false); }}>
                                       <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{formattaMeseAnno(ym, lang)}</Text>
                                     </TouchableOpacity>
                                   );
@@ -5738,7 +5799,7 @@ export default function App() {
                     ) : (
                       <View style={{ marginBottom: 16 }}>
                         <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaAnno', lang)}</Text>
-                        <TextInput
+                        <TextInput accessibilityLabel="2026"
                           style={styles.input}
                           placeholder="2026"
                           placeholderTextColor={colors.placeholder}
@@ -5750,11 +5811,11 @@ export default function App() {
                     )}
 
                     <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-                      <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.danger, marginTop: 8, flexGrow: 1 }]} onPress={() => eseguiBloccoUtenti(true)}>
-                        <Text style={[styles.buttonText, { color: '#FFFFFF' }]}>{t('bloccaUtentiAzione', lang)}</Text>
+                      <TouchableOpacity accessibilityRole="button" style={[styles.primaryButton, { backgroundColor: colors.danger, marginTop: 8, flexGrow: 1 }]} onPress={() => eseguiBloccoUtenti(true)}>
+                        <Text style={[styles.buttonText, { color: colors.testoSuStato }]}>{t('bloccaUtentiAzione', lang)}</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.success, marginTop: 8, flexGrow: 1 }]} onPress={() => eseguiBloccoUtenti(false)}>
-                        <Text style={[styles.buttonText, { color: '#FFFFFF' }]}>{t('sbloccaUtentiAzione', lang)}</Text>
+                      <TouchableOpacity accessibilityRole="button" style={[styles.primaryButton, { backgroundColor: colors.success, marginTop: 8, flexGrow: 1 }]} onPress={() => eseguiBloccoUtenti(false)}>
+                        <Text style={[styles.buttonText, { color: colors.testoSuStato }]}>{t('sbloccaUtentiAzione', lang)}</Text>
                       </TouchableOpacity>
                     </View>
 
@@ -5780,7 +5841,7 @@ export default function App() {
                               <Text style={[styles.excelCell, { flex: 2, minWidth: 140 }]} numberOfLines={1}>{formattaDataOra(u.createdAt, lang)}</Text>
                               <View style={{ flex: 1, minWidth: 110, alignItems: 'center', padding: 10 }}>
                                 {u.email !== user.email && (
-                                  <TouchableOpacity
+                                  <TouchableOpacity accessibilityRole="button"
                                     style={[styles.excelDeleteBtn, { backgroundColor: u.bloccato ? colors.success : colors.danger, margin: 0 }]}
                                     onPress={() => eseguiBloccoSingolo(u, !u.bloccato)}
                                   >
@@ -5803,7 +5864,7 @@ export default function App() {
                             const espansa = !!righeEspanseBloccoUtenti[u.id];
                             return (
                               <View key={u.id} style={[idx % 2 === 0 ? styles.excelRowEven : styles.excelRowOdd, idx !== utentiPeriodo.length - 1 && { borderBottomWidth: 1, borderColor: colors.surface }]}>
-                                <TouchableOpacity
+                                <TouchableOpacity accessibilityRole="button"
                                   style={styles.compactUserRow}
                                   onPress={() => setRigheEspanseBloccoUtenti(prev => ({ ...prev, [u.id]: !prev[u.id] }))}
                                 >
@@ -5822,7 +5883,7 @@ export default function App() {
                                       {t('colonnaRegistrazione', lang)}: {formattaDataOra(u.createdAt, lang)}
                                     </Text>
                                     {u.email !== user.email && (
-                                      <TouchableOpacity
+                                      <TouchableOpacity accessibilityRole="button"
                                         style={[styles.excelDeleteBtn, { backgroundColor: u.bloccato ? colors.success : colors.danger, alignSelf: isRTL ? 'flex-end' : 'flex-start', marginTop: 8 }]}
                                         onPress={() => eseguiBloccoSingolo(u, !u.bloccato)}
                                       >
@@ -5844,12 +5905,12 @@ export default function App() {
               {/* Sottovista: Esporta */}
               {impostazioniVista === 'esporta' && (canEsportareUtentiPrenotazioni || canEsportarePrenotazioniSegnalazioni || canGestireAulaStudio) && (
                 <View style={styles.resetPanelCard}>
-                  <Text style={[styles.aulaTitle, { color: colors.primary, marginBottom: 14 }]}>{t('areaEsportaGestore', lang)}</Text>
+                  <Text style={[styles.aulaTitle, { color: colors.accento, marginBottom: 14 }]}>{t('areaEsportaGestore', lang)}</Text>
 
                   <Text style={[styles.label, { marginBottom: 10 }]}>{t('resetSceltaTipo', lang)}</Text>
                   <View style={{ flexDirection: 'row', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
                     {(canEsportareUtentiPrenotazioni || canEsportarePrenotazioniSegnalazioni) && (
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         style={[styles.tabButton, esportaTipoSelezionato === 'prenotazioni' && styles.tabButtonActive]}
                         onPress={() => setEsportaTipoSelezionato('prenotazioni')}
                       >
@@ -5857,7 +5918,7 @@ export default function App() {
                       </TouchableOpacity>
                     )}
                     {canGestireAulaStudio && (
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         style={[styles.tabButton, esportaTipoSelezionato === 'aulaStudio' && styles.tabButtonActive]}
                         onPress={() => setEsportaTipoSelezionato('aulaStudio')}
                       >
@@ -5867,7 +5928,7 @@ export default function App() {
                       </TouchableOpacity>
                     )}
                     {canEsportarePrenotazioniSegnalazioni && (
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         style={[styles.tabButton, esportaTipoSelezionato === 'manutenzione' && styles.tabButtonActive]}
                         onPress={() => setEsportaTipoSelezionato('manutenzione')}
                       >
@@ -5875,7 +5936,7 @@ export default function App() {
                       </TouchableOpacity>
                     )}
                     {canEsportareUtentiPrenotazioni && (
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         style={[styles.tabButton, esportaTipoSelezionato === 'utenti' && styles.tabButtonActive]}
                         onPress={() => setEsportaTipoSelezionato('utenti')}
                       >
@@ -5900,10 +5961,10 @@ export default function App() {
                     <>
                       <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaModalitaReset', lang)}</Text>
                       <View style={{ flexDirection: 'row', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
-                        <TouchableOpacity style={[styles.tabButton, resetModalita === 'mensile' && styles.tabButtonActive]} onPress={() => setResetModalita('mensile')}>
+                        <TouchableOpacity accessibilityRole="button" style={[styles.tabButton, resetModalita === 'mensile' && styles.tabButtonActive]} onPress={() => setResetModalita('mensile')}>
                           <Text style={[styles.tabButtonText, resetModalita === 'mensile' && styles.tabButtonTextActive]}>{t('mensile', lang)}</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.tabButton, resetModalita === 'annuale' && styles.tabButtonActive]} onPress={() => setResetModalita('annuale')}>
+                        <TouchableOpacity accessibilityRole="button" style={[styles.tabButton, resetModalita === 'annuale' && styles.tabButtonActive]} onPress={() => setResetModalita('annuale')}>
                           <Text style={[styles.tabButtonText, resetModalita === 'annuale' && styles.tabButtonTextActive]}>{t('annuale', lang)}</Text>
                         </TouchableOpacity>
                       </View>
@@ -5911,7 +5972,7 @@ export default function App() {
                       {resetModalita === 'mensile' ? (
                         <View style={{ marginBottom: 16 }}>
                           <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaMese', lang)}</Text>
-                          <TouchableOpacity style={styles.dropdownTrigger} onPress={() => setResetMeseDropdownAperto(true)}>
+                          <TouchableOpacity accessibilityRole="button" style={styles.dropdownTrigger} onPress={() => setResetMeseDropdownAperto(true)}>
                             <Text style={styles.dropdownTriggerText}>{formattaMeseAnno(resetMeseSelezionato, lang)}</Text>
                             <Text style={styles.dropdownArrow}>▼</Text>
                           </TouchableOpacity>
@@ -5923,7 +5984,7 @@ export default function App() {
                                   const ym = `${annoCorrente}-${m}`;
                                   const attivo = resetMeseSelezionato === ym;
                                   return (
-                                    <TouchableOpacity key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setResetMeseSelezionato(ym); setResetMeseDropdownAperto(false); }}>
+                                    <TouchableOpacity accessibilityRole="button" key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setResetMeseSelezionato(ym); setResetMeseDropdownAperto(false); }}>
                                       <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{formattaMeseAnno(ym, lang)}</Text>
                                     </TouchableOpacity>
                                   );
@@ -5935,7 +5996,7 @@ export default function App() {
                       ) : (
                         <View style={{ marginBottom: 16 }}>
                           <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaAnno', lang)}</Text>
-                          <TextInput
+                          <TextInput accessibilityLabel="2026"
                             style={styles.input}
                             placeholder="2026"
                             placeholderTextColor={colors.placeholder}
@@ -5946,7 +6007,7 @@ export default function App() {
                         </View>
                       )}
 
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: esportazioneInCorso ? 0.6 : 1, marginTop: 8 }]}
                         onPress={esportaPrenotazioniExcel}
                         disabled={esportazioneInCorso}
@@ -5960,10 +6021,10 @@ export default function App() {
                     <>
                       <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaModalitaReset', lang)}</Text>
                       <View style={{ flexDirection: 'row', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
-                        <TouchableOpacity style={[styles.tabButton, archivioManutenzioneModalita === 'mensile' && styles.tabButtonActive]} onPress={() => setArchivioManutenzioneModalita('mensile')}>
+                        <TouchableOpacity accessibilityRole="button" style={[styles.tabButton, archivioManutenzioneModalita === 'mensile' && styles.tabButtonActive]} onPress={() => setArchivioManutenzioneModalita('mensile')}>
                           <Text style={[styles.tabButtonText, archivioManutenzioneModalita === 'mensile' && styles.tabButtonTextActive]}>{t('mensile', lang)}</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.tabButton, archivioManutenzioneModalita === 'annuale' && styles.tabButtonActive]} onPress={() => setArchivioManutenzioneModalita('annuale')}>
+                        <TouchableOpacity accessibilityRole="button" style={[styles.tabButton, archivioManutenzioneModalita === 'annuale' && styles.tabButtonActive]} onPress={() => setArchivioManutenzioneModalita('annuale')}>
                           <Text style={[styles.tabButtonText, archivioManutenzioneModalita === 'annuale' && styles.tabButtonTextActive]}>{t('annuale', lang)}</Text>
                         </TouchableOpacity>
                       </View>
@@ -5971,7 +6032,7 @@ export default function App() {
                       {archivioManutenzioneModalita === 'mensile' ? (
                         <View style={{ marginBottom: 16 }}>
                           <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaMese', lang)}</Text>
-                          <TouchableOpacity style={styles.dropdownTrigger} onPress={() => setArchivioManutenzioneMeseDropdownAperto(true)}>
+                          <TouchableOpacity accessibilityRole="button" style={styles.dropdownTrigger} onPress={() => setArchivioManutenzioneMeseDropdownAperto(true)}>
                             <Text style={styles.dropdownTriggerText}>{formattaMeseAnno(archivioManutenzioneMeseSelezionato, lang)}</Text>
                             <Text style={styles.dropdownArrow}>▼</Text>
                           </TouchableOpacity>
@@ -5984,7 +6045,7 @@ export default function App() {
                                     const ym = `${annoCorrente}-${m}`;
                                     const attivo = archivioManutenzioneMeseSelezionato === ym;
                                     return (
-                                      <TouchableOpacity key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setArchivioManutenzioneMeseSelezionato(ym); setArchivioManutenzioneMeseDropdownAperto(false); }}>
+                                      <TouchableOpacity accessibilityRole="button" key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setArchivioManutenzioneMeseSelezionato(ym); setArchivioManutenzioneMeseDropdownAperto(false); }}>
                                         <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{formattaMeseAnno(ym, lang)}</Text>
                                       </TouchableOpacity>
                                     );
@@ -5997,7 +6058,7 @@ export default function App() {
                       ) : (
                         <View style={{ marginBottom: 16 }}>
                           <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaAnno', lang)}</Text>
-                          <TextInput
+                          <TextInput accessibilityLabel="2026"
                             style={styles.input}
                             placeholder="2026"
                             placeholderTextColor={colors.placeholder}
@@ -6008,7 +6069,7 @@ export default function App() {
                         </View>
                       )}
 
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: esportazioneInCorso ? 0.6 : 1, marginTop: 8 }]}
                         onPress={esportaManutenzioneExcel}
                         disabled={esportazioneInCorso}
@@ -6019,7 +6080,7 @@ export default function App() {
                   )}
 
                   {esportaTipoSelezionato === 'utenti' && canEsportareUtentiPrenotazioni && (
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: esportazioneInCorso ? 0.6 : 1, marginTop: 8 }]}
                       onPress={esportaUtentiExcel}
                       disabled={esportazioneInCorso}
@@ -6066,10 +6127,10 @@ export default function App() {
                 return (
                   <>
                   <View style={styles.resetPanelCard}>
-                    <Text style={[styles.aulaTitle, { color: colors.primary, marginBottom: 14 }]}>{t('registroAttivita', lang)}</Text>
+                    <Text style={[styles.aulaTitle, { color: colors.accento, marginBottom: 14 }]}>{t('registroAttivita', lang)}</Text>
 
                     <Text style={[styles.label, { marginBottom: 10 }]}>{lang === 'ar' ? 'تصفية حسب نوع الإجراء:' : 'Filtra per tipo di azione:'}</Text>
-                    <TouchableOpacity style={styles.dropdownTrigger} onPress={() => setFiltroTipoRegistroDropdownAperto(true)}>
+                    <TouchableOpacity accessibilityRole="button" style={styles.dropdownTrigger} onPress={() => setFiltroTipoRegistroDropdownAperto(true)}>
                       <Text style={styles.dropdownTriggerText}>{filtroTipoRegistro === 'Tutte' ? t('tutte', lang) : (tipiEtichette[filtroTipoRegistro] || filtroTipoRegistro)}</Text>
                       <Text style={styles.dropdownArrow}>▼</Text>
                     </TouchableOpacity>
@@ -6077,7 +6138,7 @@ export default function App() {
                       <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setFiltroTipoRegistroDropdownAperto(false)}>
                         <View style={styles.dropdownOptionsList}>
                           <ScrollView style={{ maxHeight: 400 }}>
-                            <TouchableOpacity style={[styles.dropdownOption, filtroTipoRegistro === 'Tutte' && styles.dropdownOptionActive]} onPress={() => { setFiltroTipoRegistro('Tutte'); setFiltroTipoRegistroDropdownAperto(false); }}>
+                            <TouchableOpacity accessibilityRole="button" style={[styles.dropdownOption, filtroTipoRegistro === 'Tutte' && styles.dropdownOptionActive]} onPress={() => { setFiltroTipoRegistro('Tutte'); setFiltroTipoRegistroDropdownAperto(false); }}>
                               <Text style={[styles.dropdownOptionText, filtroTipoRegistro === 'Tutte' && styles.dropdownOptionTextActive]}>{t('tutte', lang)}</Text>
                             </TouchableOpacity>
                             {Object.keys(TIPI_REGISTRO).map(key => {
@@ -6085,7 +6146,7 @@ export default function App() {
                               const etichetta = tipiEtichette[tipo] || tipo;
                               const attivo = filtroTipoRegistro === tipo;
                               return (
-                                <TouchableOpacity key={tipo} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setFiltroTipoRegistro(tipo); setFiltroTipoRegistroDropdownAperto(false); }}>
+                                <TouchableOpacity accessibilityRole="button" key={tipo} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setFiltroTipoRegistro(tipo); setFiltroTipoRegistroDropdownAperto(false); }}>
                                   <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{etichetta}</Text>
                                 </TouchableOpacity>
                               );
@@ -6097,10 +6158,10 @@ export default function App() {
 
                     <Text style={[styles.label, { marginTop: 14, marginBottom: 10 }]}>{t('selezionaModalitaReset', lang)}</Text>
                     <View style={{ flexDirection: 'row', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
-                      <TouchableOpacity style={[styles.tabButton, filtroModalitaRegistro === 'mensile' && styles.tabButtonActive]} onPress={() => setFiltroModalitaRegistro('mensile')}>
+                      <TouchableOpacity accessibilityRole="button" style={[styles.tabButton, filtroModalitaRegistro === 'mensile' && styles.tabButtonActive]} onPress={() => setFiltroModalitaRegistro('mensile')}>
                         <Text style={[styles.tabButtonText, filtroModalitaRegistro === 'mensile' && styles.tabButtonTextActive]}>{t('mensile', lang)}</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity style={[styles.tabButton, filtroModalitaRegistro === 'annuale' && styles.tabButtonActive]} onPress={() => setFiltroModalitaRegistro('annuale')}>
+                      <TouchableOpacity accessibilityRole="button" style={[styles.tabButton, filtroModalitaRegistro === 'annuale' && styles.tabButtonActive]} onPress={() => setFiltroModalitaRegistro('annuale')}>
                         <Text style={[styles.tabButtonText, filtroModalitaRegistro === 'annuale' && styles.tabButtonTextActive]}>{t('annuale', lang)}</Text>
                       </TouchableOpacity>
                     </View>
@@ -6108,7 +6169,7 @@ export default function App() {
                     {filtroModalitaRegistro === 'mensile' ? (
                       <View style={{ marginBottom: 16 }}>
                         <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaMese', lang)}</Text>
-                        <TouchableOpacity style={styles.dropdownTrigger} onPress={() => setFiltroMeseRegistroDropdownAperto(true)}>
+                        <TouchableOpacity accessibilityRole="button" style={styles.dropdownTrigger} onPress={() => setFiltroMeseRegistroDropdownAperto(true)}>
                           <Text style={styles.dropdownTriggerText}>{formattaMeseAnno(filtroMeseRegistro, lang)}</Text>
                           <Text style={styles.dropdownArrow}>▼</Text>
                         </TouchableOpacity>
@@ -6121,7 +6182,7 @@ export default function App() {
                                   const ym = `${annoCorrente}-${m}`;
                                   const attivo = filtroMeseRegistro === ym;
                                   return (
-                                    <TouchableOpacity key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setFiltroMeseRegistro(ym); setFiltroMeseRegistroDropdownAperto(false); }}>
+                                    <TouchableOpacity accessibilityRole="button" key={ym} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setFiltroMeseRegistro(ym); setFiltroMeseRegistroDropdownAperto(false); }}>
                                       <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{formattaMeseAnno(ym, lang)}</Text>
                                     </TouchableOpacity>
                                   );
@@ -6134,11 +6195,11 @@ export default function App() {
                     ) : (
                       <View style={{ marginBottom: 16 }}>
                         <Text style={[styles.label, { marginBottom: 10 }]}>{t('selezionaAnno', lang)}</Text>
-                        <TextInput style={styles.input} placeholder="2026" placeholderTextColor={colors.placeholder} keyboardType="numeric" value={filtroAnnoRegistro} onChangeText={setFiltroAnnoRegistro} />
+                        <TextInput accessibilityLabel="2026" style={styles.input} placeholder="2026" placeholderTextColor={colors.placeholder} keyboardType="numeric" value={filtroAnnoRegistro} onChangeText={setFiltroAnnoRegistro} />
                       </View>
                     )}
 
-                    <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: esportazioneInCorso ? 0.6 : 1, marginBottom: 16 }]} onPress={esportaRegistroExcelLocal} disabled={esportazioneInCorso}>
+                    <TouchableOpacity accessibilityRole="button" style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: esportazioneInCorso ? 0.6 : 1, marginBottom: 16 }]} onPress={esportaRegistroExcelLocal} disabled={esportazioneInCorso}>
                       {esportazioneInCorso ? <ActivityIndicator color="#FFFFFF" /> : <Text style={[styles.buttonText, { color: '#FFFFFF' }]}>📊 Esporta Excel</Text>}
                     </TouchableOpacity>
 
@@ -6160,7 +6221,7 @@ export default function App() {
                             <Text style={[styles.tableHeaderCell, { flex: 1.3, minWidth: 100 }]}>{t('tipoLabel', lang)}</Text>
                           </View>
                           {datiFiltrati.map((r, idx) => (
-                            <TouchableOpacity key={r.id} style={[styles.tableRow, idx % 2 === 1 && styles.tableRowAlt]} onPress={() => setRegistroDettaglio(r)}>
+                            <TouchableOpacity accessibilityRole="button" key={r.id} style={[styles.tableRow, idx % 2 === 1 && styles.tableRowAlt]} onPress={() => setRegistroDettaglio(r)}>
                               {Platform.OS !== 'android' && (
                                 <Text style={[styles.tableCell, { flex: 1.3, minWidth: 110 }]} numberOfLines={1}>{r.userName || '-'}</Text>
                               )}
@@ -6183,7 +6244,7 @@ export default function App() {
                           <>
                             <View style={styles.modalHeaderFixed}>
                               <Text style={styles.modalTitle} numberOfLines={1}>{tipiEtichette[registroDettaglio.tipo] || registroDettaglio.tipo}</Text>
-                              <TouchableOpacity onPress={() => setRegistroDettaglio(null)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+                              <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => setRegistroDettaglio(null)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
                             </View>
                             <ScrollView style={styles.modalBodyScrollable}>
                               <Text style={styles.gestioneListMeta}>{t('data', lang)}: {formattaDataOra(registroDettaglio.timestamp, lang)}</Text>
@@ -6204,7 +6265,7 @@ export default function App() {
               {/* Sottovista: Manuali (caricamento manuale amministrativo IT/AR, solo gestore/web) */}
               {impostazioniVista === 'manuali' && canGestireManuali && (
                 <View style={styles.resetPanelCard}>
-                  <Text style={[styles.aulaTitle, { color: colors.primary, marginBottom: 6 }]}>{t('menuManuali', lang)}</Text>
+                  <Text style={[styles.aulaTitle, { color: colors.accento, marginBottom: 6 }]}>{t('menuManuali', lang)}</Text>
                   <Text style={[styles.infoTextSmall, { marginBottom: 18, fontSize: 13 }]}>{t('manualiImpostazioniSottotitolo', lang)}</Text>
 
                   {[{ chiave: 'it', titolo: t('manualiTitoloIt', lang) }, { chiave: 'ar', titolo: t('manualiTitoloAr', lang) }].map(({ chiave: linguaManuale, titolo }) => {
@@ -6220,7 +6281,7 @@ export default function App() {
                           {statoCorrente === 'success' && <Text style={[styles.infoTextSmall, { color: colors.success, marginTop: 4 }]}>✓ {t('manualiCaricatoConSuccesso', lang)}</Text>}
                           {statoCorrente === 'error' && <Text style={[styles.infoTextSmall, { color: colors.danger, marginTop: 4 }]}>{t('manualiErroreCaricamento', lang)}</Text>}
                         </View>
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           style={styles.addButton}
                           onPress={() => caricaManuale(linguaManuale)}
                           disabled={statoCorrente === 'uploading'}
@@ -6266,7 +6327,7 @@ export default function App() {
                               <Text style={[styles.tableCell, { flex: 2.9, minWidth: 290 }]} numberOfLines={1}>{u.email}</Text>
                               <Text style={[styles.tableCell, { textAlign: 'center' }, { flex: 1.7, minWidth: 170 }]} numberOfLines={1}>{etichettaRuolo(u.role, lang)}</Text>
                               <View style={{ flex: 1, minWidth: 100, alignItems: 'center' }}>
-                                <TouchableOpacity
+                                <TouchableOpacity accessibilityRole="button"
                                   style={[styles.smallEditBtn, { backgroundColor: hasOverrides ? colors.success : colors.primary }]}
                                   onPress={() => {
                                     setUtentePermessiTarget(u);
@@ -6297,7 +6358,7 @@ export default function App() {
                           const espansa = !!righeEspansePermessiAvanzati[u.id];
                           return (
                             <View key={u.id} style={[idx % 2 === 0 ? styles.excelRowEven : styles.excelRowOdd, idx !== arr.length - 1 && { borderBottomWidth: 1, borderColor: colors.surface }]}>
-                              <TouchableOpacity
+                              <TouchableOpacity accessibilityRole="button"
                                 style={styles.compactUserRow}
                                 onPress={() => setRigheEspansePermessiAvanzati(prev => ({ ...prev, [u.id]: !prev[u.id] }))}
                               >
@@ -6313,7 +6374,7 @@ export default function App() {
                                   <Text style={[styles.compactUserDetailRow, isRTL && { textAlign: 'right' }]} numberOfLines={2}>
                                     {t('email', lang)}: {u.email}
                                   </Text>
-                                  <TouchableOpacity
+                                  <TouchableOpacity accessibilityRole="button"
                                     style={[styles.smallEditBtn, { backgroundColor: hasOverrides ? colors.success : colors.primary, alignSelf: isRTL ? 'flex-end' : 'flex-start', marginTop: 8 }]}
                                     onPress={() => {
                                       setUtentePermessiTarget(u);
@@ -6347,7 +6408,7 @@ export default function App() {
                     <Text style={[styles.infoText, { marginTop: -4, marginBottom: 12 }]}>{t('notaClicRigaProfilo', lang)}</Text>
 
                     {/* Filtri */}
-                    <TextInput
+                    <TextInput accessibilityLabel={t('filtraNomeEmail', lang)}
                       style={[styles.input, { marginBottom: 8 }]}
                       placeholder={t('filtraNomeEmail', lang)}
                       placeholderTextColor={colors.placeholder}
@@ -6356,7 +6417,7 @@ export default function App() {
                     />
 
                     <Text style={[styles.label, { marginBottom: 4, fontSize: 12 }]}>{t('filtraRuolo', lang)}</Text>
-                    <TouchableOpacity style={[styles.dropdownTrigger, { marginBottom: 12 }]} onPress={() => setFiltroRuoloProfiliDropdownAperto(true)}>
+                    <TouchableOpacity accessibilityRole="button" style={[styles.dropdownTrigger, { marginBottom: 12 }]} onPress={() => setFiltroRuoloProfiliDropdownAperto(true)}>
                       <Text style={styles.dropdownTriggerText}>{filtriProfili.ruolo === 'tutti' ? t('tutte', lang) : etichettaRuolo(filtriProfili.ruolo, lang)}</Text>
                       <Text style={styles.dropdownArrow}>▼</Text>
                     </TouchableOpacity>
@@ -6364,13 +6425,13 @@ export default function App() {
                       <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setFiltroRuoloProfiliDropdownAperto(false)}>
                         <View style={[styles.dropdownOptionsList, { maxHeight: '75%' }]}>
                           <ScrollView>
-                            <TouchableOpacity style={[styles.dropdownOption, filtriProfili.ruolo === 'tutti' && styles.dropdownOptionActive]} onPress={() => { setFiltriProfili(prev => ({ ...prev, ruolo: 'tutti' })); setFiltroRuoloProfiliDropdownAperto(false); }}>
+                            <TouchableOpacity accessibilityRole="button" style={[styles.dropdownOption, filtriProfili.ruolo === 'tutti' && styles.dropdownOptionActive]} onPress={() => { setFiltriProfili(prev => ({ ...prev, ruolo: 'tutti' })); setFiltroRuoloProfiliDropdownAperto(false); }}>
                               <Text style={[styles.dropdownOptionText, filtriProfili.ruolo === 'tutti' && styles.dropdownOptionTextActive]}>{t('tutte', lang)}</Text>
                             </TouchableOpacity>
                             {RUOLI_TUTTI.filter((r) => r !== 'gestore' || userRole === 'gestore').map(r => {
                               const attivo = filtriProfili.ruolo === r;
                               return (
-                                <TouchableOpacity key={r} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setFiltriProfili(prev => ({ ...prev, ruolo: r })); setFiltroRuoloProfiliDropdownAperto(false); }}>
+                                <TouchableOpacity accessibilityRole="button" key={r} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setFiltriProfili(prev => ({ ...prev, ruolo: r })); setFiltroRuoloProfiliDropdownAperto(false); }}>
                                   <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{etichettaRuolo(r, lang)}</Text>
                                 </TouchableOpacity>
                               );
@@ -6380,7 +6441,7 @@ export default function App() {
                       </TouchableOpacity>
                     </Modal>
 
-                    <TouchableOpacity style={[styles.smallEditBtn, { alignSelf: 'flex-start', marginBottom: 12 }]} onPress={() => setFiltriProfili({ ricerca: '', ruolo: 'tutti', classe: 'tutte', annoScolastico: 'tutti' })}>
+                    <TouchableOpacity accessibilityRole="button" style={[styles.smallEditBtn, { alignSelf: 'flex-start', marginBottom: 12 }]} onPress={() => setFiltriProfili({ ricerca: '', ruolo: 'tutti', classe: 'tutte', annoScolastico: 'tutti' })}>
                       <Text style={[styles.btnText, { color: '#FFF' }]}>{t('reimpostaFiltri', lang)}</Text>
                     </TouchableOpacity>
 
@@ -6404,7 +6465,7 @@ export default function App() {
                             )}
                           </View>
                           {utentiProfiliFiltrati.map((u, idx) => (
-                            <TouchableOpacity
+                            <TouchableOpacity accessibilityRole="button"
                               key={u.id}
                               style={[styles.tableRow, idx % 2 === 1 && styles.tableRowAlt]}
                               onPress={() => {
@@ -6434,7 +6495,7 @@ export default function App() {
                       /* --- ANDROID/iOS: elenco di schede verticali (più leggibile di una tabella con scroll orizzontale) --- */
                       <View>
                         {utentiProfiliFiltrati.map((u) => (
-                          <TouchableOpacity
+                          <TouchableOpacity accessibilityRole="button"
                             key={u.id}
                             style={styles.profiloCardMobile}
                             onPress={() => {
@@ -6483,33 +6544,33 @@ export default function App() {
         })()}
 
         {/* ==========================================================
-            BARRA DI NAVIGAZIONE INFERIORE (SOLO ANDROID)
+            BARRA DI NAVIGAZIONE INFERIORE (telefono)
             ========================================================== */}
-        {Platform.OS === 'android' && (
+        {schermoStretto && (
           <View style={[styles.bottomTabBar, { paddingBottom: Math.max(insets.bottom, 8) + 10 }]}>
-            <TouchableOpacity style={styles.bottomTabItem} onPress={() => { setVistaAttiva('home'); setSezioneSelezionata(null); }}>
-              <Text style={[styles.bottomTabIcon, vistaAttiva === 'home' && styles.bottomTabIconActive]}>🏠</Text>
+            <TouchableOpacity accessibilityRole="button" style={styles.bottomTabItem} onPress={() => { setVistaAttiva('home'); setSezioneSelezionata(null); }}>
+              <Ionicons name={vistaAttiva === 'home' ? 'home' : 'home-outline'} size={22} color={vistaAttiva === 'home' ? colors.accento : colors.textMuted} />
               <Text style={[styles.bottomTabLabel, vistaAttiva === 'home' && styles.bottomTabLabelActive]} numberOfLines={1}>{t('navHome', lang)}</Text>
             </TouchableOpacity>
             {!canApprovarePrenotazioni && (
-              <TouchableOpacity style={styles.bottomTabItem} onPress={() => setVistaAttiva('calendario')}>
-                <Text style={[styles.bottomTabIcon, vistaAttiva === 'calendario' && styles.bottomTabIconActive]}>📅</Text>
+              <TouchableOpacity accessibilityRole="button" style={styles.bottomTabItem} onPress={() => setVistaAttiva('calendario')}>
+                <Ionicons name={vistaAttiva === 'calendario' ? 'calendar' : 'calendar-outline'} size={22} color={vistaAttiva === 'calendario' ? colors.accento : colors.textMuted} />
                 <Text style={[styles.bottomTabLabel, vistaAttiva === 'calendario' && styles.bottomTabLabelActive]} numberOfLines={1}>{t('navCalendario', lang)}</Text>
               </TouchableOpacity>
             )}
             {canApprovarePrenotazioni && (
-              <TouchableOpacity style={styles.bottomTabItem} onPress={() => setVistaAttiva('gestione')}>
-                <Text style={[styles.bottomTabIcon, vistaAttiva === 'gestione' && styles.bottomTabIconActive]}>📋</Text>
+              <TouchableOpacity accessibilityRole="button" style={styles.bottomTabItem} onPress={() => setVistaAttiva('gestione')}>
+                <Ionicons name={vistaAttiva === 'gestione' ? 'clipboard' : 'clipboard-outline'} size={22} color={vistaAttiva === 'gestione' ? colors.accento : colors.textMuted} />
                 <Text style={[styles.bottomTabLabel, vistaAttiva === 'gestione' && styles.bottomTabLabelActive]} numberOfLines={1}>{t('navGestione', lang)}</Text>
               </TouchableOpacity>
             )}
-            <TouchableOpacity style={styles.bottomTabItem} onPress={() => setVistaAttiva('manutenzione')}>
-              <Text style={[styles.bottomTabIcon, vistaAttiva === 'manutenzione' && styles.bottomTabIconActive]}>🛠️</Text>
+            <TouchableOpacity accessibilityRole="button" style={styles.bottomTabItem} onPress={() => setVistaAttiva('manutenzione')}>
+              <Ionicons name={vistaAttiva === 'manutenzione' ? 'construct' : 'construct-outline'} size={22} color={vistaAttiva === 'manutenzione' ? colors.accento : colors.textMuted} />
               <Text style={[styles.bottomTabLabel, vistaAttiva === 'manutenzione' && styles.bottomTabLabelActive]} numberOfLines={1}>{t('navManutenzione', lang)}</Text>
             </TouchableOpacity>
             {/* "Aula Studio" è stata spostata come voce nella Home: vedi styles.cardGrid in VISTA HOME. */}
-            <TouchableOpacity style={styles.bottomTabItem} onPress={() => setVistaAttiva('impostazioni')}>
-              <Text style={[styles.bottomTabIcon, vistaAttiva === 'impostazioni' && styles.bottomTabIconActive]}>⚙️</Text>
+            <TouchableOpacity accessibilityRole="button" style={styles.bottomTabItem} onPress={() => setVistaAttiva('impostazioni')}>
+              <Ionicons name={vistaAttiva === 'impostazioni' ? 'settings' : 'settings-outline'} size={22} color={vistaAttiva === 'impostazioni' ? colors.accento : colors.textMuted} />
               <Text style={[styles.bottomTabLabel, vistaAttiva === 'impostazioni' && styles.bottomTabLabelActive]} numberOfLines={1}>{t('navImpostazioni', lang)}</Text>
             </TouchableOpacity>
           </View>
@@ -6526,7 +6587,7 @@ export default function App() {
           <View style={styles.modalContentFixed}>
             <View style={styles.modalHeaderFixed}>
               <Text style={styles.modalTitle}>{t('prenota', lang)} {risolviNomeAula(aulaInPrenotazione?.nome, lang)}</Text>
-              <TouchableOpacity onPress={chiudiModalePrenotazione}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={chiudiModalePrenotazione}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
             </View>
 
             <ScrollView
@@ -6548,7 +6609,7 @@ export default function App() {
                 />
               ) : (
                 <>
-                  <TouchableOpacity style={styles.datePickerButton} onPress={() => setShowDatePicker(true)}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.datePickerButton} onPress={() => setShowDatePicker(true)}>
                     <Text style={styles.datePickerButtonText}>📅 {dataPrenotazione}</Text>
                   </TouchableOpacity>
                   {showDatePicker && (
@@ -6564,7 +6625,7 @@ export default function App() {
                 </>
               )}
 
-              <TouchableOpacity style={styles.checkboxRow} onPress={() => setRipeti(!ripeti)}>
+              <TouchableOpacity accessibilityRole="button" style={styles.checkboxRow} onPress={() => setRipeti(!ripeti)}>
                 <View style={[styles.checkboxBox, ripeti && styles.checkboxBoxChecked]}>
                   {ripeti && <Text style={styles.checkboxCheckmark}>✓</Text>}
                 </View>
@@ -6585,7 +6646,7 @@ export default function App() {
                     />
                   ) : (
                     <>
-                      <TouchableOpacity style={styles.datePickerButton} onPress={() => setShowDatePickerFine(true)}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.datePickerButton} onPress={() => setShowDatePickerFine(true)}>
                         <Text style={styles.datePickerButtonText}>📅 {dataFineRipetizione || '—'}</Text>
                       </TouchableOpacity>
                       {showDatePickerFine && (
@@ -6622,7 +6683,7 @@ export default function App() {
                   const passata = !occupata && dataPrenotazione === oggiStr && orarioFineFascia <= oraAttualeStr;
                   const selezionata = fasceSelezionate.includes(fascia);
                   return (
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       key={fascia}
                       disabled={occupata || passata}
                       style={[
@@ -6647,21 +6708,21 @@ export default function App() {
               </View>
 
               <Text style={styles.label}>{t('motivoUso', lang)}</Text>
-              <TextInput style={styles.input} placeholder={t('motivoObbligatorio', lang)} placeholderTextColor={colors.placeholder} value={motivo} onChangeText={setMotivo} />
+              <TextInput accessibilityLabel={t('motivoObbligatorio', lang)} style={styles.input} placeholder={t('motivoObbligatorio', lang)} placeholderTextColor={colors.placeholder} value={motivo} onChangeText={setMotivo} />
 
               <Text style={styles.label}>{t('insegnanteRiferimento', lang)}</Text>
-              <TextInput style={styles.input} placeholder={t('insegnanteRiferimentoPlaceholder', lang)} placeholderTextColor={colors.placeholder} value={insegnanteRiferimento} onChangeText={setInsegnanteRiferimento} />
+              <TextInput accessibilityLabel={t('insegnanteRiferimentoPlaceholder', lang)} style={styles.input} placeholder={t('insegnanteRiferimentoPlaceholder', lang)} placeholderTextColor={colors.placeholder} value={insegnanteRiferimento} onChangeText={setInsegnanteRiferimento} />
 
               {isSezioneProfessionale && (
                 <>
                   <Text style={styles.label}>{t('domandaStudenteIPI', lang)}</Text>
-                  <TouchableOpacity style={styles.checkboxRow} onPress={() => setStudenteIPI('si')}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.checkboxRow} onPress={() => setStudenteIPI('si')}>
                     <View style={[styles.checkboxBox, studenteIPI === 'si' && styles.checkboxBoxChecked]}>
                       {studenteIPI === 'si' && <Text style={styles.checkboxCheckmark}>✓</Text>}
                     </View>
                     <Text style={styles.checkboxLabel}>{t('sonoStudenteIPI', lang)}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.checkboxRow} onPress={() => { setStudenteIPI('no'); setClasse(''); }}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.checkboxRow} onPress={() => { setStudenteIPI('no'); setClasse(''); }}>
                     <View style={[styles.checkboxBox, studenteIPI === 'no' && styles.checkboxBoxChecked]}>
                       {studenteIPI === 'no' && <Text style={styles.checkboxCheckmark}>✓</Text>}
                     </View>
@@ -6671,7 +6732,7 @@ export default function App() {
                   {studenteIPI === 'si' && (
                     <>
                       <Text style={styles.label}>{t('nomeClasse', lang)}</Text>
-                      <TextInput style={styles.input} placeholder={t('classeObbligatoriaCFP', lang)} placeholderTextColor={colors.placeholder} value={classe} onChangeText={setClasse} />
+                      <TextInput accessibilityLabel={t('classeObbligatoriaCFP', lang)} style={styles.input} placeholder={t('classeObbligatoriaCFP', lang)} placeholderTextColor={colors.placeholder} value={classe} onChangeText={setClasse} />
                     </>
                   )}
                 </>
@@ -6680,7 +6741,7 @@ export default function App() {
               <Text style={styles.label}>{t('nomiPartecipanti', lang)}</Text>
               {partecipanti.map((p, idx) => (
                 <View key={idx} style={styles.dynamicFieldRow}>
-                  <TextInput
+                  <TextInput accessibilityLabel={`Partecipante ${idx + 1}`}
                     style={[styles.input, { flex: 1, marginBottom: 0 }]}
                     placeholder={`Partecipante ${idx + 1}`}
                     placeholderTextColor={colors.placeholder}
@@ -6688,20 +6749,20 @@ export default function App() {
                     onChangeText={(val) => modificaPartecipante(idx, val)}
                   />
                   {partecipanti.length > 1 && (
-                    <TouchableOpacity style={styles.removeFieldBtn} onPress={() => rimuoviCampoPartecipante(idx)}>
+                    <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} style={styles.removeFieldBtn} onPress={() => rimuoviCampoPartecipante(idx)}>
                       <Text style={styles.btnText}>✕</Text>
                     </TouchableOpacity>
                   )}
                 </View>
               ))}
-              <TouchableOpacity style={styles.addFieldBtn} onPress={aggiungiCampoPartecipante}>
+              <TouchableOpacity accessibilityRole="button" style={styles.addFieldBtn} onPress={aggiungiCampoPartecipante}>
                 <Text style={styles.addFieldBtnText}>{t('aggiungiPartecipante', lang)}</Text>
               </TouchableOpacity>
             </ScrollView>
 
             <View style={styles.modalFooterFixed}>
-              <TouchableOpacity style={styles.primaryButton} onPress={inviaPrenotazione}>
-                <Text style={styles.buttonText}>{t('confermaPrenotazione', lang)}</Text>
+              <TouchableOpacity disabled={invioPrenotazione} accessibilityRole="button" style={styles.primaryButton} onPress={inviaPrenotazione}>
+                {invioPrenotazione ? <ActivityIndicator color={colors.primaryText} /> : <Text style={styles.buttonText}>{t('confermaPrenotazione', lang)}</Text>}
               </TouchableOpacity>
             </View>
           </View>
@@ -6714,16 +6775,16 @@ export default function App() {
           <View style={styles.modalContentFixed}>
             <View style={styles.modalHeaderFixed}>
               <Text style={styles.modalTitle}>{t('aggiungiSezione', lang)}</Text>
-              <TouchableOpacity onPress={chiudiModaleNuovaSezione}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={chiudiModaleNuovaSezione}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
             </View>
             <ScrollView style={styles.modalBodyScrollable} keyboardShouldPersistTaps="handled">
               <Text style={styles.label}>{t('nomeNuovaSezione', lang)}</Text>
-              <TextInput style={[styles.input, { textAlign: isRTL ? 'right' : 'left' }]} placeholder={t('nomeNuovaSezione', lang)} placeholderTextColor={colors.placeholder} value={nuovaSezioneNome} onChangeText={setNuovaSezioneNome} />
+              <TextInput accessibilityLabel={t('nomeNuovaSezione', lang)} style={[styles.input, { textAlign: isRTL ? 'right' : 'left' }]} placeholder={t('nomeNuovaSezione', lang)} placeholderTextColor={colors.placeholder} value={nuovaSezioneNome} onChangeText={setNuovaSezioneNome} />
               <Text style={styles.label}>{t('nomeNuovaSezioneAr', lang)}</Text>
-              <TextInput style={[styles.input, { textAlign: 'right' }]} placeholder={t('nomeNuovaSezioneAr', lang)} placeholderTextColor={colors.placeholder} value={nuovaSezioneNomeAr} onChangeText={setNuovaSezioneNomeAr} />
+              <TextInput accessibilityLabel={t('nomeNuovaSezioneAr', lang)} style={[styles.input, { textAlign: 'right' }]} placeholder={t('nomeNuovaSezioneAr', lang)} placeholderTextColor={colors.placeholder} value={nuovaSezioneNomeAr} onChangeText={setNuovaSezioneNomeAr} />
             </ScrollView>
             <View style={styles.modalFooterFixed}>
-              <TouchableOpacity style={styles.primaryButton} onPress={aggiungiSezione}>
+              <TouchableOpacity accessibilityRole="button" style={styles.primaryButton} onPress={aggiungiSezione}>
                 <Text style={styles.buttonText}>{t('aggiungiSezione', lang)}</Text>
               </TouchableOpacity>
             </View>
@@ -6737,16 +6798,16 @@ export default function App() {
           <View style={styles.modalContentFixed}>
             <View style={styles.modalHeaderFixed}>
               <Text style={styles.modalTitle}>{t('modificaSezioneTitolo', lang)}</Text>
-              <TouchableOpacity onPress={() => setModalModificaSezione(false)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => setModalModificaSezione(false)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
             </View>
             <ScrollView style={styles.modalBodyScrollable} keyboardShouldPersistTaps="handled">
               <Text style={styles.label}>{t('nomeSezioneLabel', lang)}</Text>
-              <TextInput style={styles.input} placeholder="es. Scuola Professionale" placeholderTextColor={colors.placeholder} value={nomeSezioneInModifica} onChangeText={setNomeSezioneInModifica} />
+              <TextInput accessibilityLabel="es. Scuola Professionale" style={styles.input} placeholder="es. Scuola Professionale" placeholderTextColor={colors.placeholder} value={nomeSezioneInModifica} onChangeText={setNomeSezioneInModifica} />
               <Text style={styles.label}>{t('nomeSezioneAr', lang)}</Text>
-              <TextInput style={[styles.input, { textAlign: 'right' }]} placeholder={t('nomeNuovaSezioneAr', lang)} placeholderTextColor={colors.placeholder} value={nomeSezioneInModificaAr} onChangeText={setNomeSezioneInModificaAr} />
+              <TextInput accessibilityLabel={t('nomeNuovaSezioneAr', lang)} style={[styles.input, { textAlign: 'right' }]} placeholder={t('nomeNuovaSezioneAr', lang)} placeholderTextColor={colors.placeholder} value={nomeSezioneInModificaAr} onChangeText={setNomeSezioneInModificaAr} />
             </ScrollView>
             <View style={styles.modalFooterFixed}>
-              <TouchableOpacity style={styles.primaryButton} onPress={salvaSezioneModificata}>
+              <TouchableOpacity accessibilityRole="button" style={styles.primaryButton} onPress={salvaSezioneModificata}>
                 <Text style={styles.buttonText}>{t('salvaModifiche', lang)}</Text>
               </TouchableOpacity>
             </View>
@@ -6760,18 +6821,18 @@ export default function App() {
           <View style={styles.modalContentFixed}>
             <View style={styles.modalHeaderFixed}>
               <Text style={styles.modalTitle}>{aulaInModifica ? t('modificaAula', lang) : t('nuovaAula', lang)} — {risolviNomeSezione(sezioneSelezionata, lang)}</Text>
-              <TouchableOpacity onPress={() => setModalNuovaAula(false)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => setModalNuovaAula(false)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
             </View>
             <ScrollView style={styles.modalBodyScrollable} keyboardShouldPersistTaps="handled">
               <Text style={styles.label}>{t('nomeAula', lang)}:</Text>
-              <TextInput style={styles.input} placeholder={t('nomeAula', lang)} placeholderTextColor={colors.placeholder} value={nomeNuovaAula} onChangeText={setNomeNuovaAula} />
+              <TextInput accessibilityLabel={t('nomeAula', lang)} style={styles.input} placeholder={t('nomeAula', lang)} placeholderTextColor={colors.placeholder} value={nomeNuovaAula} onChangeText={setNomeNuovaAula} />
               <Text style={styles.label}>{t('nomeAulaAr', lang)}</Text>
-              <TextInput style={[styles.input, { textAlign: 'right' }]} placeholder={t('nomeAulaArPlaceholder', lang)} placeholderTextColor={colors.placeholder} value={nomeNuovaAulaAr} onChangeText={setNomeNuovaAulaAr} />
+              <TextInput accessibilityLabel={t('nomeAulaArPlaceholder', lang)} style={[styles.input, { textAlign: 'right' }]} placeholder={t('nomeAulaArPlaceholder', lang)} placeholderTextColor={colors.placeholder} value={nomeNuovaAulaAr} onChangeText={setNomeNuovaAulaAr} />
               <Text style={styles.label}>{t('capienza', lang)}:</Text>
-              <TextInput style={styles.input} placeholder={t('capienza', lang)} placeholderTextColor={colors.placeholder} keyboardType="numeric" value={capienzaNuovaAula} onChangeText={setCapienzaNuovaAula} />
+              <TextInput accessibilityLabel={t('capienza', lang)} style={styles.input} placeholder={t('capienza', lang)} placeholderTextColor={colors.placeholder} keyboardType="numeric" value={capienzaNuovaAula} onChangeText={setCapienzaNuovaAula} />
               {sezioneProfessionaleSel && (
                 <>
-                  <TouchableOpacity style={[styles.checkboxRow, { marginTop: 14 }]} onPress={() => setPassaATevtNuovaAula(!passaATevtNuovaAula)}>
+                  <TouchableOpacity accessibilityRole="button" style={[styles.checkboxRow, { marginTop: 14 }]} onPress={() => setPassaATevtNuovaAula(!passaATevtNuovaAula)}>
                     <View style={[styles.checkboxBox, passaATevtNuovaAula && styles.checkboxBoxChecked]}>
                       {passaATevtNuovaAula && <Text style={styles.checkboxCheckmark}>✓</Text>}
                     </View>
@@ -6782,7 +6843,7 @@ export default function App() {
               )}
             </ScrollView>
             <View style={styles.modalFooterFixed}>
-              <TouchableOpacity style={styles.primaryButton} onPress={salvaAula}>
+              <TouchableOpacity accessibilityRole="button" style={styles.primaryButton} onPress={salvaAula}>
                 <Text style={styles.buttonText}>{aulaInModifica ? t('salvaModifiche', lang) : t('creaAula', lang)}</Text>
               </TouchableOpacity>
             </View>
@@ -6796,7 +6857,7 @@ export default function App() {
           <View style={styles.modalContentFixed}>
             <View style={styles.modalHeaderFixed}>
               <Text style={styles.modalTitle}>{t('bloccaAulaTitolo', lang, aulaDaBloccare?.nome || '')}</Text>
-              <TouchableOpacity onPress={chiudiBloccaAula}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={chiudiBloccaAula}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
             </View>
             <ScrollView style={styles.modalBodyScrollable} keyboardShouldPersistTaps="handled">
               <Text style={[styles.infoTextSmall, { marginBottom: 14 }]}>{t('bloccaAulaSpiegazione', lang)}</Text>
@@ -6805,7 +6866,7 @@ export default function App() {
                 <input type="date" value={dataInizioBlocco} onChange={onChangeDateBloccoInizioWeb} style={webDateInputStyle} />
               ) : (
                 <>
-                  <TouchableOpacity style={styles.datePickerButton} onPress={() => setShowDatePickerBloccoInizio(true)}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.datePickerButton} onPress={() => setShowDatePickerBloccoInizio(true)}>
                     <Text style={styles.datePickerButtonText}>📅 {dataInizioBlocco || '—'}</Text>
                   </TouchableOpacity>
                   {showDatePickerBloccoInizio && (
@@ -6818,7 +6879,7 @@ export default function App() {
                 <input type="date" value={dataFineBlocco} min={dataInizioBlocco || undefined} onChange={onChangeDateBloccoFineWeb} style={webDateInputStyle} />
               ) : (
                 <>
-                  <TouchableOpacity style={styles.datePickerButton} onPress={() => setShowDatePickerBloccoFine(true)}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.datePickerButton} onPress={() => setShowDatePickerBloccoFine(true)}>
                     <Text style={styles.datePickerButtonText}>📅 {dataFineBlocco || '—'}</Text>
                   </TouchableOpacity>
                   {showDatePickerBloccoFine && (
@@ -6827,11 +6888,11 @@ export default function App() {
                 </>
               )}
               <Text style={styles.label}>{t('motivo', lang)}</Text>
-              <TextInput style={styles.input} placeholder={t('motivoBloccoPlaceholder', lang)} placeholderTextColor={colors.placeholder} value={motivoBlocco} onChangeText={setMotivoBlocco} />
+              <TextInput accessibilityLabel={t('motivoBloccoPlaceholder', lang)} style={styles.input} placeholder={t('motivoBloccoPlaceholder', lang)} placeholderTextColor={colors.placeholder} value={motivoBlocco} onChangeText={setMotivoBlocco} />
             </ScrollView>
             <View style={styles.modalFooterFixed}>
-              <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.danger }]} onPress={confermaBloccoAula}>
-                <Text style={[styles.buttonText, { color: '#FFFFFF' }]}>{t('confermaBlocco', lang)}</Text>
+              <TouchableOpacity accessibilityRole="button" style={[styles.primaryButton, { backgroundColor: colors.danger }]} onPress={confermaBloccoAula}>
+                <Text style={[styles.buttonText, { color: colors.testoSuStato }]}>{t('confermaBlocco', lang)}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -6844,29 +6905,29 @@ export default function App() {
           <View style={styles.modalContentFixed}>
             <View style={styles.modalHeaderFixed}>
               <Text style={styles.modalTitle}>{t('aggiungiUtente', lang)}</Text>
-              <TouchableOpacity onPress={() => setModalAggiungiUtente(false)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => setModalAggiungiUtente(false)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
             </View>
             <ScrollView style={styles.modalBodyScrollable} keyboardShouldPersistTaps="handled">
               <Text style={styles.label}>{t('nome', lang)}:</Text>
-              <TextInput style={styles.input} placeholder={t('nome', lang)} placeholderTextColor={colors.placeholder} value={nuovoUtenteNome} onChangeText={setNuovoUtenteNome} />
+              <TextInput accessibilityLabel={t('nome', lang)} style={styles.input} placeholder={t('nome', lang)} placeholderTextColor={colors.placeholder} value={nuovoUtenteNome} onChangeText={setNuovoUtenteNome} />
               <Text style={styles.label}>{t('email', lang)}:</Text>
-              <TextInput style={styles.input} placeholder={t('email', lang)} placeholderTextColor={colors.placeholder} autoCapitalize="none" keyboardType="email-address" value={nuovoUtenteEmail} onChangeText={setNuovoUtenteEmail} />
+              <TextInput accessibilityLabel={t('email', lang)} style={styles.input} placeholder={t('email', lang)} placeholderTextColor={colors.placeholder} autoCapitalize="none" keyboardType="email-address" value={nuovoUtenteEmail} onChangeText={setNuovoUtenteEmail} />
 
               <Text style={styles.label}>{t('ruolo', lang)}:</Text>
               {!nuovoRuoloPersonalizzatoAttivo ? (
                 <>
-                  <TouchableOpacity style={styles.datePickerButton} onPress={() => setModalScegliRuoloNuovoUtente(true)}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.datePickerButton} onPress={() => setModalScegliRuoloNuovoUtente(true)}>
                     <Text style={styles.datePickerButtonText}>{etichettaRuolo(nuovoUtenteRuolo, lang)}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity onPress={() => { setNuovoRuoloPersonalizzatoAttivo(true); setNuovoUtenteRuolo(''); }}>
-                    <Text style={[styles.infoTextSmall, { color: colors.primary, fontWeight: '700', marginBottom: 12 }]}>
+                  <TouchableOpacity accessibilityRole="button" onPress={() => { setNuovoRuoloPersonalizzatoAttivo(true); setNuovoUtenteRuolo(''); }}>
+                    <Text style={[styles.infoTextSmall, { color: colors.accento, fontWeight: '700', marginBottom: 12 }]}>
                       {lang === 'ar' ? '+ دور مخصص جديد' : '+ Aggiungi un nuovo ruolo'}
                     </Text>
                   </TouchableOpacity>
                 </>
               ) : (
                 <>
-                  <TextInput
+                  <TextInput accessibilityLabel="es. Animatore, Collaboratore..."
                     style={[styles.input, { marginBottom: 8 }]}
                     placeholder="es. Animatore, Collaboratore..."
                     placeholderTextColor={colors.placeholder}
@@ -6876,8 +6937,8 @@ export default function App() {
                   <Text style={[styles.infoTextSmall, { marginBottom: 4 }]}>
                     {lang === 'ar' ? 'أدخل اسم الدور الجديد. سيتم استخدامه كدور افتراضي لهذا المستخدم.' : 'Inserisci il nome del nuovo ruolo: verrà impostato come ruolo predefinito di questo utente.'}
                   </Text>
-                  <TouchableOpacity onPress={() => { setNuovoRuoloPersonalizzatoAttivo(false); setNuovoUtenteRuolo('utente'); }}>
-                    <Text style={[styles.infoTextSmall, { color: colors.primary, fontWeight: '700', marginBottom: 12 }]}>
+                  <TouchableOpacity accessibilityRole="button" onPress={() => { setNuovoRuoloPersonalizzatoAttivo(false); setNuovoUtenteRuolo('utente'); }}>
+                    <Text style={[styles.infoTextSmall, { color: colors.accento, fontWeight: '700', marginBottom: 12 }]}>
                       {lang === 'ar' ? '← اختر من الأدوار الموجودة' : '← Scegli tra i ruoli esistenti'}
                     </Text>
                   </TouchableOpacity>
@@ -6889,15 +6950,15 @@ export default function App() {
 
               <Text style={styles.label}>{t('password', lang)}:</Text>
               <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', marginBottom: 4 }}>
-                <TextInput style={[styles.input, { flex: 1 }]} placeholder={t('password', lang)} placeholderTextColor={colors.placeholder} autoCapitalize="none" value={nuovoUtentePassword} onChangeText={setNuovoUtentePassword} />
-                <TouchableOpacity style={styles.smallEditBtn} onPress={generaPasswordCasuale}>
+                <TextInput accessibilityLabel={t('password', lang)} style={[styles.input, { flex: 1 }]} placeholder={t('password', lang)} placeholderTextColor={colors.placeholder} autoCapitalize="none" value={nuovoUtentePassword} onChangeText={setNuovoUtentePassword} />
+                <TouchableOpacity accessibilityRole="button" style={styles.smallEditBtn} onPress={generaPasswordCasuale}>
                   <Text style={[styles.btnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>{t('generaPassword', lang)}</Text>
                 </TouchableOpacity>
               </View>
 
               {/* Profilo temporaneo */}
               <View style={{ flexDirection: 'row', alignItems: 'center', marginVertical: 8 }}>
-                <TouchableOpacity onPress={() => setIsTemporaneo(!isTemporaneo)} style={{ marginRight: 8 }}>
+                <TouchableOpacity accessibilityRole="button" onPress={() => setIsTemporaneo(!isTemporaneo)} style={{ marginRight: 8 }}>
                   <View style={[styles.checkboxBox, isTemporaneo && styles.checkboxBoxChecked]}>
                     {isTemporaneo && <Text style={styles.checkboxCheckmark}>✓</Text>}
                   </View>
@@ -6916,7 +6977,7 @@ export default function App() {
                     />
                   ) : (
                     <>
-                      <TouchableOpacity style={styles.datePickerButton} onPress={() => setShowDatePickerScadenza(true)}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.datePickerButton} onPress={() => setShowDatePickerScadenza(true)}>
                         <Text style={styles.datePickerButtonText}>{dataScadenzaUtente || 'Seleziona data'}</Text>
                       </TouchableOpacity>
                       {showDatePickerScadenza && (
@@ -6941,7 +7002,7 @@ export default function App() {
               <Text style={[styles.infoTextSmall, { marginBottom: 12 }]}>{t('notaUtenteManualeBypass', lang)}</Text>
             </ScrollView>
             <View style={styles.modalFooterFixed}>
-              <TouchableOpacity style={styles.primaryButton} onPress={aggiungiUtenteManuale}>
+              <TouchableOpacity accessibilityRole="button" style={styles.primaryButton} onPress={aggiungiUtenteManuale}>
                 <Text style={styles.buttonText}>{t('inviaInvito', lang)}</Text>
               </TouchableOpacity>
             </View>
@@ -6957,7 +7018,7 @@ export default function App() {
               <>
                 <View style={styles.modalHeaderFixed}>
                   <Text style={styles.modalTitle} numberOfLines={1}>{utenteDettaglioTarget.nome}</Text>
-                  <TouchableOpacity onPress={() => setUtenteDettaglioTarget(null)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => setUtenteDettaglioTarget(null)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
                 </View>
                 <ScrollView style={styles.modalBodyScrollable}>
                   <Text style={styles.gestioneListMeta}>{t('email', lang)}: {utenteDettaglioTarget.email}</Text>
@@ -6971,15 +7032,15 @@ export default function App() {
                   </View>
                   <View style={[styles.utentiAzioneRow, { marginTop: 16 }]}>
                     {utenteDettaglioTarget.primoAccessoEffettuato === false && (
-                      <TouchableOpacity style={styles.utentiAzioneBtn} onPress={() => rinviaInvitoUtente(utenteDettaglioTarget.email)}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.utentiAzioneBtn} onPress={() => rinviaInvitoUtente(utenteDettaglioTarget.email)}>
                         <Text style={[styles.utentiAzioneBtnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>{t('rinviaInvito', lang)}</Text>
                       </TouchableOpacity>
                     )}
-                    <TouchableOpacity style={styles.utentiAzioneBtn} onPress={() => { setUtenteRuoloModalTarget({ id: utenteDettaglioTarget.id, role: utenteDettaglioTarget.role }); setUtenteDettaglioTarget(null); }}>
+                    <TouchableOpacity accessibilityRole="button" style={styles.utentiAzioneBtn} onPress={() => { setUtenteRuoloModalTarget({ id: utenteDettaglioTarget.id, role: utenteDettaglioTarget.role }); setUtenteDettaglioTarget(null); }}>
                       <Text style={[styles.utentiAzioneBtnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>{t('cambiaRuolo', lang)}</Text>
                     </TouchableOpacity>
                     {utenteDettaglioTarget.email !== user.email && (
-                      <TouchableOpacity style={styles.utentiAzioneDeleteBtn} onPress={() => { eliminaUtenteDallaLista(utenteDettaglioTarget); setUtenteDettaglioTarget(null); }}>
+                      <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} style={styles.utentiAzioneDeleteBtn} onPress={() => { eliminaUtenteDallaLista(utenteDettaglioTarget); setUtenteDettaglioTarget(null); }}>
                         <Text style={styles.utentiAzioneDeleteBtnText}>✕</Text>
                       </TouchableOpacity>
                     )}
@@ -7000,7 +7061,7 @@ export default function App() {
               {RUOLI_TUTTI.filter((r) => r !== 'gestore' || userRole === 'gestore').map((ruolo) => {
                 const attivo = utenteRuoloModalTarget?.role === ruolo;
                 return (
-                  <TouchableOpacity key={ruolo} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => utenteRuoloModalTarget && impostaRuoloUtente(utenteRuoloModalTarget.id, ruolo)}>
+                  <TouchableOpacity accessibilityRole="button" key={ruolo} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => utenteRuoloModalTarget && impostaRuoloUtente(utenteRuoloModalTarget.id, ruolo)}>
                     <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{etichettaRuolo(ruolo, lang)}</Text>
                   </TouchableOpacity>
                 );
@@ -7019,7 +7080,7 @@ export default function App() {
               {RUOLI_TUTTI.filter((r) => r !== 'gestore' || userRole === 'gestore').map((ruolo) => {
                 const attivo = nuovoUtenteRuolo === ruolo;
                 return (
-                  <TouchableOpacity key={ruolo} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setNuovoUtenteRuolo(ruolo); setModalScegliRuoloNuovoUtente(false); }}>
+                  <TouchableOpacity accessibilityRole="button" key={ruolo} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setNuovoUtenteRuolo(ruolo); setModalScegliRuoloNuovoUtente(false); }}>
                     <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{etichettaRuolo(ruolo, lang)}</Text>
                   </TouchableOpacity>
                 );
@@ -7035,7 +7096,7 @@ export default function App() {
           <View style={styles.modalContentFixed}>
             <View style={styles.modalHeaderFixed}>
               <Text style={styles.modalTitle}>{t('profiloPersonale', lang)}</Text>
-              <TouchableOpacity onPress={() => setModalProfiloPersonale(false)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => setModalProfiloPersonale(false)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
             </View>
             <ScrollView style={styles.modalBodyScrollable}>
               {currentUserData && (
@@ -7072,7 +7133,7 @@ export default function App() {
           <View style={styles.modalContentFixed}>
             <View style={styles.modalHeaderFixed}>
               <Text style={styles.modalTitle}>{canModificareProfili ? t('modificaProfilo', lang) : t('profiloPersonale', lang)}</Text>
-              <TouchableOpacity onPress={() => { setUtenteProfiloModifica(null); setProfiloModificaDati({}); }}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => { setUtenteProfiloModifica(null); setProfiloModificaDati({}); }}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
             </View>
             <ScrollView style={styles.modalBodyScrollable} keyboardShouldPersistTaps="handled">
               {utenteProfiloModifica && (
@@ -7095,7 +7156,7 @@ export default function App() {
 
                   <Text style={styles.label}>{t('ruolo', lang)}</Text>
                   {canModificareProfili ? (
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       style={styles.dropdownTrigger}
                       onPress={() => setModalScegliRuoloProfilo(true)}
                     >
@@ -7120,14 +7181,14 @@ export default function App() {
                           <Text style={styles.datePickerButtonText}>{profiloModificaDati.annoScolastico || annoScolasticoAttuale()}</Text>
                         </View>
                         {canModificareProfili && (
-                          <TouchableOpacity style={styles.smallEditBtn} onPress={() => setProfiloModificaDati(prev => ({ ...prev, annoScolastico: annoScolasticoAttuale() }))}>
+                          <TouchableOpacity accessibilityRole="button" style={styles.smallEditBtn} onPress={() => setProfiloModificaDati(prev => ({ ...prev, annoScolastico: annoScolasticoAttuale() }))}>
                             <Text style={[styles.btnText, { color: isDarkMode ? '#F8FAFC' : '#0F172A' }]}>{t('generaAnnoScolastico', lang)}</Text>
                           </TouchableOpacity>
                         )}
                       </View>
 
                       <Text style={[styles.label, { marginTop: 8 }]}>{t('classe', lang)}</Text>
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         style={styles.datePickerButton}
                         onPress={() => canModificareProfili && setModalScegliClasseProfilo(true)}
                         disabled={!canModificareProfili}
@@ -7147,7 +7208,7 @@ export default function App() {
                       disabled={!canModificareProfili}
                     />
                   ) : (
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       style={[styles.datePickerButton, !canModificareProfili && { opacity: 0.6 }]}
                       onPress={() => canModificareProfili && setShowDatePickerProfiloNascita(true)}
                       disabled={!canModificareProfili}
@@ -7183,7 +7244,7 @@ export default function App() {
                       disabled={!canModificareProfili}
                     />
                   ) : (
-                    <TouchableOpacity
+                    <TouchableOpacity accessibilityRole="button"
                       style={[styles.datePickerButton, !canModificareProfili && { opacity: 0.6 }]}
                       onPress={() => canModificareProfili && setShowDatePickerProfiloScadenza(true)}
                       disabled={!canModificareProfili}
@@ -7206,7 +7267,7 @@ export default function App() {
                   )}
 
                   {canModificareProfili && (
-                    <TouchableOpacity style={[styles.primaryButton, { marginTop: 16 }]} onPress={salvaModificaProfilo}>
+                    <TouchableOpacity accessibilityRole="button" style={[styles.primaryButton, { marginTop: 16 }]} onPress={salvaModificaProfilo}>
                       <Text style={styles.buttonText}>{t('salvaModifiche', lang)}</Text>
                     </TouchableOpacity>
                   )}
@@ -7229,7 +7290,7 @@ export default function App() {
                     {(classiLista.length > 0 ? classiLista.map(c => c.nome) : CLASSI_DISPONIBILI).map((cls) => {
                       const attivo = profiloModificaDati.classe === cls;
                       return (
-                        <TouchableOpacity key={cls} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setProfiloModificaDati(prev => ({ ...prev, classe: cls })); setModalScegliClasseProfilo(false); }}>
+                        <TouchableOpacity accessibilityRole="button" key={cls} style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]} onPress={() => { setProfiloModificaDati(prev => ({ ...prev, classe: cls })); setModalScegliClasseProfilo(false); }}>
                           <Text style={[styles.dropdownOptionText, attivo && styles.dropdownOptionTextActive]}>{nomeClasseVisibile(cls)}</Text>
                         </TouchableOpacity>
                       );
@@ -7253,7 +7314,7 @@ export default function App() {
                     {RUOLI_TUTTI.filter((r) => r !== 'gestore' || userRole === 'gestore').map((ruolo) => {
                       const attivo = utenteProfiloModifica.role === ruolo;
                       return (
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           key={ruolo}
                           style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]}
                           onPress={() => { impostaRuoloUtente(utenteProfiloModifica.id, ruolo); setModalScegliRuoloProfilo(false); }}
@@ -7278,7 +7339,7 @@ export default function App() {
               <>
                 <View style={styles.modalHeaderFixed}>
                   <Text style={styles.modalTitle} numberOfLines={1}>{lang === 'ar' ? `الصلاحيات لـ ${utentePermessiTarget.nome}` : `Permessi per ${utentePermessiTarget.nome}`}</Text>
-                  <TouchableOpacity onPress={() => setUtentePermessiTarget(null)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => setUtentePermessiTarget(null)}><Text style={styles.closeText}>✕</Text></TouchableOpacity>
                 </View>
                 <ScrollView style={styles.modalBodyScrollable} keyboardShouldPersistTaps="handled">
                   <Text style={[styles.label, { marginBottom: 8 }]}>{lang === 'ar' ? 'الدور الأساسي: ' : 'Ruolo base: '}<Text style={{ fontWeight: '700' }}>{etichettaRuolo(utentePermessiTarget.role, lang)}</Text></Text>
@@ -7317,7 +7378,7 @@ export default function App() {
                                 <Text style={styles.permTableCategoriaText}>{t(riga.categoriaKey, lang)}</Text>
                               </View>
                             )}
-                            <TouchableOpacity
+                            <TouchableOpacity accessibilityRole="button"
                               style={[styles.permTableRow, isAlt && styles.tableRowAlt]}
                               onPress={() => togglePermesso(riga.permessoKey)}
                             >
@@ -7350,7 +7411,7 @@ export default function App() {
                           const defaultValue = visibilitaSezioneDefaultRuolo(utentePermessiTarget.role, sez);
                           const isOverride = value !== defaultValue;
                           return (
-                            <TouchableOpacity key={chiave} style={[styles.permTableRow, i % 2 === 1 && styles.tableRowAlt]} onPress={() => togglePermesso(chiave)}>
+                            <TouchableOpacity accessibilityRole="button" key={chiave} style={[styles.permTableRow, i % 2 === 1 && styles.tableRowAlt]} onPress={() => togglePermesso(chiave)}>
                               <View style={{ flexShrink: 1, flexDirection: isRTL ? 'row-reverse' : 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingLeft: isRTL ? 8 : 0, paddingRight: isRTL ? 0 : 8 }}>
                                 <Text style={styles.permTableCellLabel}>
                                   {(lang === 'ar' ? 'يرى: ' : 'Vede: ') + risolviNomeSezione(sez.nome, lang)}
@@ -7375,10 +7436,10 @@ export default function App() {
                 </ScrollView>
                 <View style={styles.modalFooterFixed}>
                   <View style={{ flexDirection: 'row', gap: 8 }}>
-                    <TouchableOpacity style={[styles.primaryButton, { backgroundColor: colors.danger, flex: 1 }]} onPress={() => { setPermessiModifica({}); setUtentePermessiTarget(null); }}>
-                      <Text style={[styles.buttonText, { color: '#FFF' }]}>{t('resetLabel', lang)}</Text>
+                    <TouchableOpacity accessibilityRole="button" style={[styles.primaryButton, { backgroundColor: colors.danger, flex: 1 }]} onPress={() => { setPermessiModifica({}); setUtentePermessiTarget(null); }}>
+                      <Text style={[styles.buttonText, { color: colors.testoSuStato }]}>{t('resetLabel', lang)}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={[styles.primaryButton, { flex: 2 }]} onPress={salvaPermessiUtente}>
+                    <TouchableOpacity accessibilityRole="button" style={[styles.primaryButton, { flex: 2 }]} onPress={salvaPermessiUtente}>
                       <Text style={styles.buttonText}>{t('salva', lang)}</Text>
                     </TouchableOpacity>
                   </View>

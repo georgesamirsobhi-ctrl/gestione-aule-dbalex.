@@ -77,7 +77,7 @@ export default function ConfigWizardStepFasce(props: ConfigWizardSharedProps) {
     <View>
       <View style={styles.rigaAule}>
         {aule.map((a) => (
-          <TouchableOpacity key={a.id} style={[styles.chipAula, aulaId === a.id && styles.chipAulaAttiva]} onPress={() => setAulaId(a.id)}>
+          <TouchableOpacity accessibilityRole="button" key={a.id} style={[styles.chipAula, aulaId === a.id && styles.chipAulaAttiva]} onPress={() => setAulaId(a.id)}>
             <Text style={[styles.chipAulaText, aulaId === a.id && styles.chipAulaTextAttiva]}>{nomeAulaStudio(a, lang)}</Text>
           </TouchableOpacity>
         ))}
@@ -85,7 +85,7 @@ export default function ConfigWizardStepFasce(props: ConfigWizardSharedProps) {
 
       <AulaStudioFasceEditor fasce={fasce} onChange={setFasce} colors={colors} t={t} lang={lang} />
 
-      <TouchableOpacity style={[styles.bottonePrimario, salvando && { opacity: 0.6 }]} onPress={salva} disabled={salvando}>
+      <TouchableOpacity accessibilityRole="button" style={[styles.bottonePrimario, salvando && { opacity: 0.6 }]} onPress={salva} disabled={salvando}>
         <Text style={styles.bottonePrimarioText}>{t('salva', lang) || 'Salva'}</Text>
       </TouchableOpacity>
     </View>

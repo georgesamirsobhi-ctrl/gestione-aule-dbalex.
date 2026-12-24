@@ -156,7 +156,7 @@ function BarraAggiornamentiNative({ db, lang, colors }: { db: Firestore; lang: L
         <Text style={styles.testo}>
           {lang === 'ar' ? 'تحديث جديد للتطبيق جاهز.' : "È pronto un aggiornamento dell'app."}
         </Text>
-        <TouchableOpacity style={styles.bottone} onPress={() => Updates.reloadAsync().catch(() => {})}>
+        <TouchableOpacity accessibilityRole="button" style={styles.bottone} onPress={() => Updates.reloadAsync().catch(() => {})}>
           <Text style={styles.bottoneTesto}>{lang === 'ar' ? 'تحديث الآن' : 'Aggiorna ora'}</Text>
         </TouchableOpacity>
       </View>
@@ -172,10 +172,10 @@ function BarraAggiornamentiNative({ db, lang, colors }: { db: Firestore; lang: L
             : `È disponibile una nuova versione dell'app (${apkNuovo.versioneApk}): scaricala e installala.`}
         </Text>
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          <TouchableOpacity style={styles.bottone} onPress={() => Linking.openURL(apkNuovo.linkDownloadApk!).catch(() => {})}>
+          <TouchableOpacity accessibilityRole="button" style={styles.bottone} onPress={() => Linking.openURL(apkNuovo.linkDownloadApk!).catch(() => {})}>
             <Text style={styles.bottoneTesto}>{lang === 'ar' ? 'تنزيل' : 'Scarica'}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.bottoneSecondario} onPress={() => setApkNascosto(true)}>
+          <TouchableOpacity accessibilityRole="button" style={styles.bottoneSecondario} onPress={() => setApkNascosto(true)}>
             <Text style={styles.bottoneSecondarioTesto}>{lang === 'ar' ? 'لاحقًا' : 'Più tardi'}</Text>
           </TouchableOpacity>
         </View>
@@ -246,14 +246,14 @@ export function EditorVersioneApk({
           ? 'عند نشر ملف APK جديد، اكتب هنا رقم إصداره ورابط صفحة التنزيل: من لديه إصدار أقدم سيرى رسالة للتنزيل.'
           : "Quando pubblichi un nuovo APK, scrivi qui il suo numero di versione e il link della pagina di download: chi ha una versione più vecchia vedrà un avviso per scaricarla."}
       </Text>
-      <TextInput
+      <TextInput accessibilityLabel={lang === 'ar' ? 'رقم الإصدار (مثال 1.1.0)' : 'Versione (es. 1.1.0)'}
         style={styles.input}
         placeholder={lang === 'ar' ? 'رقم الإصدار (مثال 1.1.0)' : 'Versione (es. 1.1.0)'}
         placeholderTextColor={colors.placeholder}
         value={versione}
         onChangeText={setVersione}
       />
-      <TextInput
+      <TextInput accessibilityLabel={lang === 'ar' ? 'رابط صفحة التنزيل' : 'Link della pagina di download'}
         style={styles.input}
         placeholder={lang === 'ar' ? 'رابط صفحة التنزيل' : 'Link della pagina di download'}
         placeholderTextColor={colors.placeholder}
@@ -261,7 +261,7 @@ export function EditorVersioneApk({
         onChangeText={setLink}
         autoCapitalize="none"
       />
-      <TouchableOpacity style={[styles.bottone, { alignSelf: 'flex-start' }, salvando && { opacity: 0.6 }]} onPress={salva} disabled={salvando}>
+      <TouchableOpacity accessibilityRole="button" style={[styles.bottone, { alignSelf: 'flex-start' }, salvando && { opacity: 0.6 }]} onPress={salva} disabled={salvando}>
         <Text style={styles.bottoneTesto}>{lang === 'ar' ? 'حفظ' : 'Salva'}</Text>
       </TouchableOpacity>
     </View>

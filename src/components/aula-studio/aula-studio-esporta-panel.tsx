@@ -101,7 +101,7 @@ export default function AulaStudioEsportaPanel({ db, lang, colors, t, mostraAler
       <Text style={styles.etichetta}>{lang === 'ar' ? 'القاعة' : 'Aula'}</Text>
       <View style={styles.rigaAule}>
         {aule.map((a) => (
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             key={a.id}
             style={[styles.chipAula, aulaEffettiva === a.id && styles.chipAulaAttiva]}
             onPress={() => setAulaId(a.id)}
@@ -112,7 +112,7 @@ export default function AulaStudioEsportaPanel({ db, lang, colors, t, mostraAler
       </View>
 
       <Text style={styles.etichetta}>{lang === 'ar' ? 'اليوم' : 'Giorno'}</Text>
-      <TouchableOpacity style={styles.casellaGiorno} onPress={() => setGiornoPopupAperto(true)}>
+      <TouchableOpacity accessibilityRole="button" style={styles.casellaGiorno} onPress={() => setGiornoPopupAperto(true)}>
         <Text style={styles.casellaGiornoText}>{dataArabo(dataSelezionata, lang)}</Text>
         <Text style={styles.casellaSceltaIcona}>📅</Text>
       </TouchableOpacity>
@@ -126,7 +126,7 @@ export default function AulaStudioEsportaPanel({ db, lang, colors, t, mostraAler
         titolo={t('aulaStudioScegliGiorno', lang)}
       />
 
-      <TouchableOpacity
+      <TouchableOpacity accessibilityRole="button"
         style={[styles.bottoneEsporta, (esportazioneInCorso || !aulaEffettiva) && { opacity: 0.6 }]}
         onPress={esportaGiorno}
         disabled={esportazioneInCorso || !aulaEffettiva}

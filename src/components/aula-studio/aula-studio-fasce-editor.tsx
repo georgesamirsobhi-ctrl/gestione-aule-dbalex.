@@ -34,15 +34,15 @@ export default function AulaStudioFasceEditor({ fasce, onChange, colors, t, lang
     <View>
       {fasce.map((f, i) => (
         <View key={i} style={styles.rigaFasciaEdit}>
-          <TextInput style={[styles.input, { flex: 1 }]} placeholder="HH:MM" value={f.inizio} onChangeText={(v) => aggiornaFascia(i, 'inizio', v)} />
+          <TextInput accessibilityLabel="HH:MM" style={[styles.input, { flex: 1 }]} placeholder="HH:MM" value={f.inizio} onChangeText={(v) => aggiornaFascia(i, 'inizio', v)} />
           <Text style={styles.trattino}>—</Text>
-          <TextInput style={[styles.input, { flex: 1 }]} placeholder="HH:MM" value={f.fine} onChangeText={(v) => aggiornaFascia(i, 'fine', v)} />
-          <TouchableOpacity style={styles.bottoneRimuovi} onPress={() => rimuoviFascia(i)}>
+          <TextInput accessibilityLabel="HH:MM" style={[styles.input, { flex: 1 }]} placeholder="HH:MM" value={f.fine} onChangeText={(v) => aggiornaFascia(i, 'fine', v)} />
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} style={styles.bottoneRimuovi} onPress={() => rimuoviFascia(i)}>
             <Text style={styles.bottoneRimuoviText}>✕</Text>
           </TouchableOpacity>
         </View>
       ))}
-      <TouchableOpacity style={styles.bottoneAggiungiRiga} onPress={aggiungiFascia}>
+      <TouchableOpacity accessibilityRole="button" style={styles.bottoneAggiungiRiga} onPress={aggiungiFascia}>
         <Text style={styles.bottoneAggiungiRigaText}>{t('aulaStudioAggiungiFascia', lang)}</Text>
       </TouchableOpacity>
     </View>
@@ -57,5 +57,5 @@ const getStyles = (colors: Record<string, string>) =>
     bottoneRimuovi: { marginLeft: 8, width: 32, height: 32, borderRadius: 16, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
     bottoneRimuoviText: { color: colors.danger, fontWeight: '700' },
     bottoneAggiungiRiga: { alignSelf: 'flex-start', marginBottom: 8 },
-    bottoneAggiungiRigaText: { color: colors.primary, fontWeight: '600', textDecorationLine: 'underline' },
+    bottoneAggiungiRigaText: { color: colors.accento, fontWeight: '600', textDecorationLine: 'underline' },
   });

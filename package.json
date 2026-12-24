@@ -4,6 +4,7 @@
   "version": "1.1.0",
   "dependencies": {
     "@expo/ui": "~57.0.9",
+    "@expo/vector-icons": "^15.0.2",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-community/datetimepicker": "9.1.0",
     "expo": "~57.0.11",
@@ -52,7 +53,8 @@
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/unita/*.test.ts",
-    "test:regole": "firebase emulators:exec --only firestore --project demo-gestione-aule \"tsx --test tests/regole/*.test.ts\""
+    "test:regole": "firebase emulators:exec --only firestore --project demo-gestione-aule \"tsx --test tests/regole/*.test.ts\"",
+    "emulatori": "firebase emulators:start --only firestore,auth --project demo-gestione-aule"
   },
   "private": true
 }

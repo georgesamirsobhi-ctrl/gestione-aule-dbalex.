@@ -103,7 +103,7 @@ export default function ConfigWizardStepClassi(props: ConfigWizardSharedProps) {
   return (
     <View>
       <View style={styles.headerRow}>
-        <TouchableOpacity style={styles.bottoneAggiungi} onPress={apriNuova}>
+        <TouchableOpacity accessibilityRole="button" style={styles.bottoneAggiungi} onPress={apriNuova}>
           <Text style={styles.bottoneAggiungiText}>{t('aggiungiClasse', lang)}</Text>
         </TouchableOpacity>
       </View>
@@ -111,14 +111,14 @@ export default function ConfigWizardStepClassi(props: ConfigWizardSharedProps) {
       {mostraForm && (
         <View style={styles.formRow}>
           <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
-            <TouchableOpacity style={[styles.chipTipo, tipo === 'medie' && styles.chipTipoAttivo]} onPress={() => setTipo('medie')}>
+            <TouchableOpacity accessibilityRole="button" style={[styles.chipTipo, tipo === 'medie' && styles.chipTipoAttivo]} onPress={() => setTipo('medie')}>
               <Text style={[styles.chipTipoText, tipo === 'medie' && styles.chipTipoTextAttivo]}>{t('aulaStudioTipoMedie', lang)}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.chipTipo, tipo === 'ipi' && styles.chipTipoAttivo]} onPress={() => setTipo('ipi')}>
+            <TouchableOpacity accessibilityRole="button" style={[styles.chipTipo, tipo === 'ipi' && styles.chipTipoAttivo]} onPress={() => setTipo('ipi')}>
               <Text style={[styles.chipTipoText, tipo === 'ipi' && styles.chipTipoTextAttivo]}>{t('aulaStudioTipoIpi', lang)}</Text>
             </TouchableOpacity>
           </View>
-          <TextInput
+          <TextInput accessibilityLabel={t('nomeClasse', lang)}
             style={styles.input}
             placeholder={t('nomeClasse', lang)}
             placeholderTextColor={colors.placeholder}
@@ -127,10 +127,10 @@ export default function ConfigWizardStepClassi(props: ConfigWizardSharedProps) {
             onChangeText={setNome}
           />
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-            <TouchableOpacity style={styles.bottonePrimarioPiccolo} onPress={salva}>
+            <TouchableOpacity accessibilityRole="button" style={styles.bottonePrimarioPiccolo} onPress={salva}>
               <Text style={styles.bottonePrimarioText}>{t('salvaClasse', lang)}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.bottoneAnnullaPiccolo} onPress={annulla}>
+            <TouchableOpacity accessibilityRole="button" style={styles.bottoneAnnullaPiccolo} onPress={annulla}>
               <Text style={styles.bottoneAnnullaText}>{t('annullaModifica', lang)}</Text>
             </TouchableOpacity>
           </View>
@@ -145,10 +145,10 @@ export default function ConfigWizardStepClassi(props: ConfigWizardSharedProps) {
             <Text style={styles.gruppoTitolo}>{gruppo.titolo}</Text>
             {gruppo.chiave === 'altro' && (
               <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-                <TouchableOpacity style={styles.bottoneSecondario} onPress={() => classificaNonAssegnate('medie')}>
+                <TouchableOpacity accessibilityRole="button" style={styles.bottoneSecondario} onPress={() => classificaNonAssegnate('medie')}>
                   <Text style={styles.bottoneSecondarioText}>{t('classificaComeMedie', lang)}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.bottoneSecondario} onPress={() => classificaNonAssegnate('ipi')}>
+                <TouchableOpacity accessibilityRole="button" style={styles.bottoneSecondario} onPress={() => classificaNonAssegnate('ipi')}>
                   <Text style={styles.bottoneSecondarioText}>{t('classificaComeIpi', lang)}</Text>
                 </TouchableOpacity>
               </View>
@@ -158,10 +158,10 @@ export default function ConfigWizardStepClassi(props: ConfigWizardSharedProps) {
                 <View key={c.id} style={styles.card}>
                   <Text style={styles.cardNome} numberOfLines={1}>{c.nome}</Text>
                   <View style={{ flexDirection: 'row', gap: 4 }}>
-                    <TouchableOpacity style={styles.cardBtn} onPress={() => apriModifica(c)}>
+                    <TouchableOpacity accessibilityRole="button" style={styles.cardBtn} onPress={() => apriModifica(c)}>
                       <Text style={styles.cardBtnText}>{t('modifica', lang)}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={styles.cardBtn} onPress={() => elimina(c)}>
+                    <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} style={styles.cardBtn} onPress={() => elimina(c)}>
                       <Text style={styles.cardBtnTextRimuovi}>✕</Text>
                     </TouchableOpacity>
                   </View>
@@ -198,6 +198,6 @@ const getStyles = (colors: Record<string, string>) =>
     card: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12 },
     cardNome: { color: colors.textMain, fontWeight: '600', fontSize: 13, maxWidth: 90 },
     cardBtn: { paddingVertical: 4, paddingHorizontal: 6 },
-    cardBtnText: { color: colors.primary, fontWeight: '600', fontSize: 12 },
+    cardBtnText: { color: colors.accento, fontWeight: '600', fontSize: 12 },
     cardBtnTextRimuovi: { color: colors.danger, fontWeight: '700', fontSize: 13 },
   });

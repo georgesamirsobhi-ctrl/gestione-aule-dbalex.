@@ -89,7 +89,7 @@ export default function ConfigWizardStepFasceAule(props: ConfigWizardSharedProps
         onChangeText={setAnticipoMinimoGiorni}
       />
 
-      <TouchableOpacity style={[styles.bottonePrimario, salvando && { opacity: 0.6 }]} onPress={salva} disabled={salvando}>
+      <TouchableOpacity accessibilityRole="button" style={[styles.bottonePrimario, salvando && { opacity: 0.6 }]} onPress={salva} disabled={salvando}>
         <Text style={styles.bottonePrimarioText}>{t('salva', lang) || 'Salva'}</Text>
       </TouchableOpacity>
     </View>

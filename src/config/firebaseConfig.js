@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { browserLocalPersistence, browserSessionPersistence, getAuth, getReactNativePersistence, initializeAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import { browserLocalPersistence, browserSessionPersistence, connectAuthEmulator, getAuth, getReactNativePersistence, initializeAuth } from 'firebase/auth';
+import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore';
 import { Platform } from 'react-native';
 
 const firebaseConfig = {
@@ -62,4 +62,11 @@ if (Platform.OS === 'web') {
 
 export { auth };
 export const db = getFirestore(app);
+
+// Prove in locale con dati finti: `npm run emulatori` e EXPO_PUBLIC_EMULATORI=1. Mai attivo nelle versioni pubblicate.
+if (__DEV__ && process.env.EXPO_PUBLIC_EMULATORI === '1' && !globalThis.__emulatoriCollegati) {
+  globalThis.__emulatoriCollegati = true;
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  connectFirestoreEmulator(db, '127.0.0.1', 8085);
+}
 export { firebaseConfig };

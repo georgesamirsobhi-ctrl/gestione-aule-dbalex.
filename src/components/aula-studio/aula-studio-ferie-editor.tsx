@@ -38,21 +38,21 @@ export default function AulaStudioFerieEditor({ ferieExtra, onChange, colors, t,
     <View>
       {ferieExtra.map((f, i) => (
         <View key={i} style={styles.rigaFerieEdit}>
-          <TouchableOpacity style={[styles.input, styles.casellaData, { flex: 1 }]} onPress={() => setPopupIndice({ indice: i, campo: 'inizio' })}>
+          <TouchableOpacity accessibilityRole="button" style={[styles.input, styles.casellaData, { flex: 1 }]} onPress={() => setPopupIndice({ indice: i, campo: 'inizio' })}>
             <Text style={[styles.testoCasellaData, !f.inizio && { color: colors.placeholder }]}>{f.inizio ? dataArabo(f.inizio, lang) : (lang === 'ar' ? 'سنة-شهر-يوم' : 'AAAA-MM-GG')}</Text>
             <Text style={styles.casellaSceltaIcona}>📅</Text>
           </TouchableOpacity>
           <Text style={styles.trattino}>—</Text>
-          <TouchableOpacity style={[styles.input, styles.casellaData, { flex: 1 }]} onPress={() => setPopupIndice({ indice: i, campo: 'fine' })}>
+          <TouchableOpacity accessibilityRole="button" style={[styles.input, styles.casellaData, { flex: 1 }]} onPress={() => setPopupIndice({ indice: i, campo: 'fine' })}>
             <Text style={[styles.testoCasellaData, !f.fine && { color: colors.placeholder }]}>{f.fine ? dataArabo(f.fine, lang) : (lang === 'ar' ? 'سنة-شهر-يوم' : 'AAAA-MM-GG')}</Text>
             <Text style={styles.casellaSceltaIcona}>📅</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.bottoneRimuovi} onPress={() => rimuoviFerie(i)}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} style={styles.bottoneRimuovi} onPress={() => rimuoviFerie(i)}>
             <Text style={styles.bottoneRimuoviText}>✕</Text>
           </TouchableOpacity>
         </View>
       ))}
-      <TouchableOpacity style={styles.bottoneAggiungiRiga} onPress={aggiungiFerie}>
+      <TouchableOpacity accessibilityRole="button" style={styles.bottoneAggiungiRiga} onPress={aggiungiFerie}>
         <Text style={styles.bottoneAggiungiRigaText}>{t('aulaStudioAggiungiFerie', lang)}</Text>
       </TouchableOpacity>
 
@@ -82,5 +82,5 @@ const getStyles = (colors: Record<string, string>) =>
     bottoneRimuovi: { marginLeft: 8, width: 32, height: 32, borderRadius: 16, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center' },
     bottoneRimuoviText: { color: colors.danger, fontWeight: '700' },
     bottoneAggiungiRiga: { alignSelf: 'flex-start', marginBottom: 8 },
-    bottoneAggiungiRigaText: { color: colors.primary, fontWeight: '600', textDecorationLine: 'underline' },
+    bottoneAggiungiRigaText: { color: colors.accento, fontWeight: '600', textDecorationLine: 'underline' },
   });

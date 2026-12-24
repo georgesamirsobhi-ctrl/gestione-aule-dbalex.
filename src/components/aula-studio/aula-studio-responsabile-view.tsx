@@ -797,7 +797,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
       <View style={styles.contenutoWrap}>
         <View style={styles.rigaTitolo}>
           <Text style={styles.titolo}>{restrizione ? t('aulaStudioTitoloAppello', lang) : lang === 'ar' ? 'قاعة الدراسة' : 'Aula Studio'}</Text>
-          <TouchableOpacity style={styles.iconaTonda} onPress={() => setLegendaPopupAperto(true)}>
+          <TouchableOpacity accessibilityRole="button" style={styles.iconaTonda} onPress={() => setLegendaPopupAperto(true)}>
             <Text style={styles.iconaTondaText}>ⓘ</Text>
           </TouchableOpacity>
         </View>
@@ -827,7 +827,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                   ['storico', lang === 'ar' ? 'السجل' : 'Storico'],
                 ] as const
               ).map(([k, etichetta]) => (
-                <TouchableOpacity key={k} style={[styles.segmentoVoce, sezione === k && styles.segmentoVoceAttiva]} onPress={() => setSezione(k)}>
+                <TouchableOpacity accessibilityRole="button" key={k} style={[styles.segmentoVoce, sezione === k && styles.segmentoVoceAttiva]} onPress={() => setSezione(k)}>
                   <Text style={[styles.segmentoTesto, sezione === k && styles.segmentoTestoAttivo]}>{etichetta}</Text>
                   {k === 'turni' && richiesteInAttesa.length > 0 && (
                     <View style={styles.badgeSezione}>
@@ -839,7 +839,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
             </View>
 
             {richiesteInAttesa.length > 0 && sezione !== 'turni' && (
-              <TouchableOpacity style={styles.bannerRichieste} onPress={() => setSezione('turni')}>
+              <TouchableOpacity accessibilityRole="button" style={styles.bannerRichieste} onPress={() => setSezione('turni')}>
                 <Text style={styles.bannerRichiesteText}>
                   {lang === 'ar'
                     ? `${numArabo(richiesteInAttesa.length, lang)} طلبات مناوبة بانتظار التأكيد ›`
@@ -852,36 +852,36 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
             <View style={[styles.rigaFiltri, { flexDirection: dir }]}>
               <View style={[styles.gruppoFiltri, { flexDirection: dir }]}>
                 {aule.map((a) => (
-                  <TouchableOpacity key={a.id} style={[styles.chip, aulaId === a.id && styles.chipAttivo]} onPress={() => setAulaId(a.id)}>
+                  <TouchableOpacity accessibilityRole="button" key={a.id} style={[styles.chip, aulaId === a.id && styles.chipAttivo]} onPress={() => setAulaId(a.id)}>
                     <Text style={[styles.chipTesto, aulaId === a.id && styles.chipTestoAttivo]}>{nomeAulaStudio(a, lang)}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
               {sezione === 'oggi' && (
                 <View style={[styles.gruppoFiltri, { flexDirection: dir }]}>
-                  <TouchableOpacity style={styles.chipFreccia} onPress={() => setDataSelezionata(spostaGiorno(dataSelezionata, -1))}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.chipFreccia} onPress={() => setDataSelezionata(spostaGiorno(dataSelezionata, -1))}>
                     <Text style={styles.chipTesto}>{frecciaIndietro}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={[styles.chip, styles.chipGiorno]} onPress={() => setGiornoPopupAperto(true)}>
+                  <TouchableOpacity accessibilityRole="button" style={[styles.chip, styles.chipGiorno]} onPress={() => setGiornoPopupAperto(true)}>
                     <Text style={styles.chipTesto}>
                       📅 {dataSelezionata === oggiIso() ? `${t('oggi', lang) || 'Oggi'} · ` : ''}
                       {nomeGiornoBreve(dataSelezionata)} {giornoMese(dataSelezionata)}
                     </Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.chipFreccia} onPress={() => setDataSelezionata(spostaGiorno(dataSelezionata, 1))}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.chipFreccia} onPress={() => setDataSelezionata(spostaGiorno(dataSelezionata, 1))}>
                     <Text style={styles.chipTesto}>{frecciaAvanti}</Text>
                   </TouchableOpacity>
                 </View>
               )}
               {sezione === 'turni' && (
                 <View style={[styles.gruppoFiltri, { flexDirection: dir }]}>
-                  <TouchableOpacity style={styles.chipFreccia} onPress={() => setSettimanaTurni((s) => spostaGiorno(s, -7))}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.chipFreccia} onPress={() => setSettimanaTurni((s) => spostaGiorno(s, -7))}>
                     <Text style={styles.chipTesto}>{frecciaIndietro}</Text>
                   </TouchableOpacity>
                   <View style={[styles.chip, styles.chipGiorno]}>
                     <Text style={styles.chipTesto}>{numArabo(formattaSettimana(settimanaTurni, lang), lang)}</Text>
                   </View>
-                  <TouchableOpacity style={styles.chipFreccia} onPress={() => setSettimanaTurni((s) => spostaGiorno(s, 7))}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.chipFreccia} onPress={() => setSettimanaTurni((s) => spostaGiorno(s, 7))}>
                     <Text style={styles.chipTesto}>{frecciaAvanti}</Text>
                   </TouchableOpacity>
                 </View>
@@ -896,7 +896,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
             {!restrizione && (
               <>
                 {dataSelezionata !== oggiIso() && (
-                  <TouchableOpacity style={{ alignSelf: isRTL ? 'flex-start' : 'flex-end', marginTop: -4, marginBottom: 10 }} onPress={() => setDataSelezionata(oggiIso())}>
+                  <TouchableOpacity accessibilityRole="button" style={{ alignSelf: isRTL ? 'flex-start' : 'flex-end', marginTop: -4, marginBottom: 10 }} onPress={() => setDataSelezionata(oggiIso())}>
                     <Text style={styles.linkTesto}>{lang === 'ar' ? 'العودة إلى اليوم' : 'Torna a oggi'}</Text>
                   </TouchableOpacity>
                 )}
@@ -923,7 +923,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                       const n = g.studenti.filter((p) => p.stato === 'Confermata').length;
                       const attiva = fasciaSelezionata === g.fascia;
                       return (
-                        <TouchableOpacity key={g.fascia} style={[styles.casellaFascia, attiva && styles.casellaFasciaAttiva]} onPress={() => setFasciaSelezionata(g.fascia)}>
+                        <TouchableOpacity accessibilityRole="button" key={g.fascia} style={[styles.casellaFascia, attiva && styles.casellaFasciaAttiva]} onPress={() => setFasciaSelezionata(g.fascia)}>
                           <Text style={[styles.casellaFasciaOrario, attiva && { color: colors.primaryText }]}>{numArabo(g.fascia.replace('-', ' – '), lang)}</Text>
                           <Text style={[styles.casellaFasciaSotto, attiva && { color: colors.primaryText }]}>
                             {numArabo(n, lang)} {lang === 'ar' ? 'محجوز' : n === 1 ? 'prenotato' : 'prenotati'}
@@ -980,7 +980,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                       </View>
                       <View style={[styles.zonaPallini, { flexDirection: dir }]}>
                         {pallini > 0 && (
-                          <TouchableOpacity style={[styles.pallini, { flexDirection: dir }]} onPress={() => setStoricoPalliniStudente(p)}>
+                          <TouchableOpacity accessibilityRole="button" style={[styles.pallini, { flexDirection: dir }]} onPress={() => setStoricoPalliniStudente(p)}>
                             {Array.from({ length: Math.min(pallini, 5) }).map((_, i) => (
                               <View
                                 key={i}
@@ -989,11 +989,11 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                             ))}
                           </TouchableOpacity>
                         )}
-                        <TouchableOpacity style={[styles.bottoneMini, !azioniConsentite && { opacity: 0.4 }]} onPress={() => setModalePallino(p)} disabled={!azioniConsentite}>
+                        <TouchableOpacity accessibilityRole="button" style={[styles.bottoneMini, !azioniConsentite && { opacity: 0.4 }]} onPress={() => setModalePallino(p)} disabled={!azioniConsentite}>
                           <Text style={styles.bottoneMiniText}>+</Text>
                         </TouchableOpacity>
                         {puoRimuoverePallini && pallini > 0 && (
-                          <TouchableOpacity style={[styles.bottoneMini, !azioniConsentite && { opacity: 0.4 }]} onPress={() => setModaleRimuoviPallino(p)} disabled={!azioniConsentite}>
+                          <TouchableOpacity accessibilityRole="button" style={[styles.bottoneMini, !azioniConsentite && { opacity: 0.4 }]} onPress={() => setModaleRimuoviPallino(p)} disabled={!azioniConsentite}>
                             <Text style={[styles.bottoneMiniText, { color: colors.danger }]}>−</Text>
                           </TouchableOpacity>
                         )}
@@ -1003,7 +1003,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                           const attivo = p.statoPresenza === stato;
                           const tinta = tintaPresenza(stato);
                           return (
-                            <TouchableOpacity
+                            <TouchableOpacity accessibilityRole="button"
                               key={stato}
                               accessibilityLabel={etichettaPresenza(stato)}
                               style={[
@@ -1035,12 +1035,12 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
 
             <View style={[styles.rigaBottoniAlto, { flexDirection: dir }]}>
               {!restrizione && (
-                <TouchableOpacity style={[styles.bottoneAzioneLarga, { flex: 1 }]} onPress={apriModaleAggiungi}>
+                <TouchableOpacity accessibilityRole="button" style={[styles.bottoneAzioneLarga, { flex: 1 }]} onPress={apriModaleAggiungi}>
                   <Text style={styles.bottoneAzioneLargaText}>{t('aulaStudioAggiungiManualmente', lang)}</Text>
                 </TouchableOpacity>
               )}
               {confermateFascia.some((p) => p.statoPresenza === 'Non verificato') && (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={[styles.bottoneAzioneLarga, { flex: 1, borderColor: colors.success + '88' }, !azioniConsentite && { opacity: 0.4 }]}
                   disabled={!azioniConsentite}
                   onPress={() => setConfermaTuttiAperto(true)}
@@ -1073,14 +1073,14 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                       </Text>
                     </View>
                     <View style={{ flexDirection: dir, gap: 6 }}>
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         style={[styles.bottonePiccolo, { backgroundColor: colors.success, borderColor: colors.success }]}
                         disabled={!!decisioneInCorso}
                         onPress={() => decidiTurno(r, 'confermata')}
                       >
                         <Text style={[styles.bottonePiccoloTesto, { color: testoSuColore }]}>{lang === 'ar' ? 'تأكيد' : 'Conferma'}</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity style={styles.bottonePiccolo} disabled={!!decisioneInCorso} onPress={() => decidiTurno(r, 'rifiutata')}>
+                      <TouchableOpacity accessibilityRole="button" style={styles.bottonePiccolo} disabled={!!decisioneInCorso} onPress={() => decidiTurno(r, 'rifiutata')}>
                         <Text style={[styles.bottonePiccoloTesto, { color: colors.danger }]}>{lang === 'ar' ? 'رفض' : 'Rifiuta'}</Text>
                       </TouchableOpacity>
                     </View>
@@ -1101,8 +1101,8 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                     <View style={styles.cellaOrario} />
                     {giorniSettimanaTurni.map((g) => (
                       <View key={g} style={styles.cellaIntestazione}>
-                        <Text style={[styles.intestazioneGiorno, g === oggiIso() && { color: colors.primary }]}>{nomeGiornoBreve(g)}</Text>
-                        <Text style={[styles.intestazioneData, g === oggiIso() && { color: colors.primary }]}>{giornoMese(g)}</Text>
+                        <Text style={[styles.intestazioneGiorno, g === oggiIso() && { color: colors.accento }]}>{nomeGiornoBreve(g)}</Text>
+                        <Text style={[styles.intestazioneData, g === oggiIso() && { color: colors.accento }]}>{giornoMese(g)}</Text>
                       </View>
                     ))}
                   </View>
@@ -1144,8 +1144,8 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                             );
                           }
                           return (
-                            <TouchableOpacity key={g} style={[styles.cella, styles.cellaLibera]} onPress={() => apriAssegnaCella(g, fasciaStr)}>
-                              <Text style={[styles.testoCella, { color: colors.primary, fontSize: 16 }]}>+</Text>
+                            <TouchableOpacity accessibilityRole="button" key={g} style={[styles.cella, styles.cellaLibera]} onPress={() => apriAssegnaCella(g, fasciaStr)}>
+                              <Text style={[styles.testoCella, { color: colors.accento, fontSize: 16 }]}>+</Text>
                             </TouchableOpacity>
                           );
                         })}
@@ -1187,7 +1187,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                     : `Anno scolastico in corso (dal ${inizioAnnoScolastico.substring(8, 10)}/${inizioAnnoScolastico.substring(5, 7)}/${inizioAnnoScolastico.substring(0, 4)}): a settembre si riparte da zero.`}
                 </Text>
 
-                <TextInput
+                <TextInput accessibilityLabel={lang === 'ar' ? '🔍 ابحث عن طالب: الاسم أو الصف' : '🔍 Cerca uno studente: nome, cognome o classe'}
                   style={[styles.input, { marginTop: 8, textAlign: isRTL ? 'right' : 'left' }]}
                   placeholder={lang === 'ar' ? '🔍 ابحث عن طالب: الاسم أو الصف' : '🔍 Cerca uno studente: nome, cognome o classe'}
                   placeholderTextColor={colors.placeholder}
@@ -1203,7 +1203,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                       <Text style={[styles.testoInfo, { padding: 14 }]}>{lang === 'ar' ? 'لا نتائج' : 'Nessuno studente trovato.'}</Text>
                     ) : (
                       risultatiRicerca.map((s, i) => (
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           key={s.chiave}
                           style={[styles.rigaLista, { flexDirection: dir }, i === 0 && { borderTopWidth: 0 }]}
                           onPress={() => setStudenteStoricoChiave(s.chiave)}
@@ -1224,7 +1224,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                       <Text style={[styles.nomeStudente, { flex: 1 }]}>
                         {studenteStorico.nome} {studenteStorico.cognome} · {numArabo(studenteStorico.classe, lang)} · n. {numArabo(studenteStorico.numero, lang)}
                       </Text>
-                      <TouchableOpacity onPress={() => setStudenteStoricoChiave(null)}>
+                      <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={() => setStudenteStoricoChiave(null)}>
                         <Text style={styles.linkTesto}>✕</Text>
                       </TouchableOpacity>
                     </View>
@@ -1257,7 +1257,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                         );
                       })}
                     </View>
-                    <TouchableOpacity style={[styles.bottoneAzioneLarga, { marginTop: 10 }]} onPress={() => setStoricoPalliniStudente(studenteStorico.prenotazioni[0])}>
+                    <TouchableOpacity accessibilityRole="button" style={[styles.bottoneAzioneLarga, { marginTop: 10 }]} onPress={() => setStoricoPalliniStudente(studenteStorico.prenotazioni[0])}>
                       <Text style={styles.bottoneAzioneLargaText}>{lang === 'ar' ? 'النقاط والإجراءات' : 'Pallini e provvedimenti'}</Text>
                     </TouchableOpacity>
                   </View>
@@ -1276,7 +1276,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                         <Text style={[styles.listaIntestazioneTesto, styles.colonnaNumeri]}>{lang === 'ar' ? 'غياب' : 'Assenze'}</Text>
                       </View>
                       {classificaAssenze.map((s, i) => (
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           key={s.chiave}
                           style={[styles.rigaLista, { flexDirection: dir }]}
                           onPress={() => {
@@ -1313,7 +1313,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                         <Text style={[styles.listaIntestazioneTesto, styles.colonnaFreccia]} />
                       </View>
                       {giorniStorico.map((g) => (
-                        <TouchableOpacity
+                        <TouchableOpacity accessibilityRole="button"
                           key={g.data}
                           style={[styles.rigaLista, { flexDirection: dir }]}
                           onPress={() => {
@@ -1377,7 +1377,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                   </View>
                 </View>
               </View>
-              <TouchableOpacity style={[styles.bottonePrimario, { alignSelf: 'flex-end', marginTop: 8 }]} onPress={() => setLegendaPopupAperto(false)}>
+              <TouchableOpacity accessibilityRole="button" style={[styles.bottonePrimario, { alignSelf: 'flex-end', marginTop: 8 }]} onPress={() => setLegendaPopupAperto(false)}>
                 <Text style={styles.bottonePrimarioText}>{t('fatto', lang) || 'Fatto'}</Text>
               </TouchableOpacity>
             </TouchableOpacity>
@@ -1396,10 +1396,10 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                 : `${confermateFascia.filter((p) => p.statoPresenza === 'Non verificato').length} studenti non ancora segnati della fascia ${fasciaSelezionata} diventano "Presente". Poi puoi correggere gli assenti.`}
             </Text>
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-              <TouchableOpacity style={[styles.bottoneSecondario, { flex: 1 }]} onPress={() => setConfermaTuttiAperto(false)}>
+              <TouchableOpacity accessibilityRole="button" style={[styles.bottoneSecondario, { flex: 1 }]} onPress={() => setConfermaTuttiAperto(false)}>
                 <Text style={styles.bottoneSecondarioText}>{t('annulla', lang) || 'Annulla'}</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.bottonePrimario, { flex: 1 }]} onPress={segnaTuttiPresenti}>
+              <TouchableOpacity accessibilityRole="button" style={[styles.bottonePrimario, { flex: 1 }]} onPress={segnaTuttiPresenti}>
                 <Text style={styles.bottonePrimarioText}>{lang === 'ar' ? 'تأكيد' : 'Conferma'}</Text>
               </TouchableOpacity>
             </View>
@@ -1417,7 +1417,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
               {configAula.fasce.map((f) => {
                 const fasciaStr = `${f.inizio}-${f.fine}`;
                 return (
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     key={fasciaStr}
                     style={[styles.chipPresenza, formFascia === fasciaStr && styles.chipPresenzaAttiva]}
                     onPress={() => setFormFascia(fasciaStr)}
@@ -1427,17 +1427,17 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                 );
               })}
             </View>
-            <TextInput style={styles.input} placeholder={t('nome', lang) || 'Nome'} placeholderTextColor={colors.placeholder} value={formNome} onChangeText={setFormNome} />
-            <TextInput style={styles.input} placeholder={t('cognome', lang) || 'Cognome'} placeholderTextColor={colors.placeholder} value={formCognome} onChangeText={setFormCognome} />
+            <TextInput accessibilityLabel={t('nome', lang) || 'Nome'} style={styles.input} placeholder={t('nome', lang) || 'Nome'} placeholderTextColor={colors.placeholder} value={formNome} onChangeText={setFormNome} />
+            <TextInput accessibilityLabel={t('cognome', lang) || 'Cognome'} style={styles.input} placeholder={t('cognome', lang) || 'Cognome'} placeholderTextColor={colors.placeholder} value={formCognome} onChangeText={setFormCognome} />
             <View style={{ flexDirection: 'row' }}>
-              <TextInput style={[styles.input, { flex: 1 }]} placeholder="3B" placeholderTextColor={colors.placeholder} value={formClasse} onChangeText={setFormClasse} autoCapitalize="characters" />
-              <TextInput style={[styles.input, { flex: 1, marginLeft: 8 }]} placeholder="12" placeholderTextColor={colors.placeholder} value={formNumero} onChangeText={setFormNumero} keyboardType="number-pad" />
+              <TextInput accessibilityLabel="3B" style={[styles.input, { flex: 1 }]} placeholder="3B" placeholderTextColor={colors.placeholder} value={formClasse} onChangeText={setFormClasse} autoCapitalize="characters" />
+              <TextInput accessibilityLabel="12" style={[styles.input, { flex: 1, marginLeft: 8 }]} placeholder="12" placeholderTextColor={colors.placeholder} value={formNumero} onChangeText={setFormNumero} keyboardType="number-pad" />
             </View>
             <View style={styles.rigaBottoniModale}>
-              <TouchableOpacity style={styles.bottoneSecondario} onPress={() => setModaleAggiungiAperto(false)}>
+              <TouchableOpacity accessibilityRole="button" style={styles.bottoneSecondario} onPress={() => setModaleAggiungiAperto(false)}>
                 <Text style={styles.bottoneSecondarioText}>{t('annulla', lang) || 'Annulla'}</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.bottonePrimario} onPress={confermaAggiungiManuale}>
+              <TouchableOpacity accessibilityRole="button" style={styles.bottonePrimario} onPress={confermaAggiungiManuale}>
                 <Text style={styles.bottonePrimarioText}>{t('salva', lang) || 'Salva'}</Text>
               </TouchableOpacity>
             </View>
@@ -1455,7 +1455,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                 {modalePallino.nome} {modalePallino.cognome} ({modalePallino.classe}, n. {numArabo(modalePallino.numero, lang)})
               </Text>
             )}
-            <TextInput
+            <TextInput accessibilityLabel={t('aulaStudioMotivoPlaceholder', lang)}
               style={[styles.input, { height: 90, textAlignVertical: 'top' }]}
               placeholder={t('aulaStudioMotivoPlaceholder', lang)}
               placeholderTextColor={colors.placeholder}
@@ -1464,7 +1464,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
               multiline
             />
             <View style={styles.rigaBottoniModale}>
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={styles.bottoneSecondario}
                 onPress={() => {
                   setModalePallino(null);
@@ -1473,7 +1473,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
               >
                 <Text style={styles.bottoneSecondarioText}>{t('annulla', lang) || 'Annulla'}</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.bottonePrimario, { backgroundColor: colors.danger }]} onPress={confermaPallino}>
+              <TouchableOpacity accessibilityRole="button" style={[styles.bottonePrimario, { backgroundColor: colors.danger }]} onPress={confermaPallino}>
                 <Text style={styles.bottonePrimarioText}>{t('aulaStudioAggiungiPallino', lang)}</Text>
               </TouchableOpacity>
             </View>
@@ -1496,10 +1496,10 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
               </Text>
             )}
             <View style={styles.rigaBottoniModale}>
-              <TouchableOpacity style={styles.bottoneSecondario} onPress={() => setModaleRimuoviPallino(null)}>
+              <TouchableOpacity accessibilityRole="button" style={styles.bottoneSecondario} onPress={() => setModaleRimuoviPallino(null)}>
                 <Text style={styles.bottoneSecondarioText}>{t('annulla', lang) || 'Annulla'}</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.bottonePrimario, { backgroundColor: colors.danger }]} onPress={confermaRimozionePallino}>
+              <TouchableOpacity accessibilityRole="button" style={[styles.bottonePrimario, { backgroundColor: colors.danger }]} onPress={confermaRimozionePallino}>
                 <Text style={styles.bottonePrimarioText}>{lang === 'ar' ? 'إزالة' : 'Rimuovi'}</Text>
               </TouchableOpacity>
             </View>
@@ -1559,7 +1559,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                 {azioniConsentite && (
                   <View style={styles.rigaProvvedimento}>
                     {bloccoAttivoStoricoStudente ? (
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         style={[styles.bottoneProvvedimento, { backgroundColor: colors.success }, sbloccoInCorso && { opacity: 0.6 }]}
                         onPress={sbloccaStoricoStudente}
                         disabled={sbloccoInCorso}
@@ -1568,7 +1568,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                       </TouchableOpacity>
                     ) : null}
                     {sanzioniStoricoStudente.length >= 3 && (
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         style={[styles.bottoneProvvedimento, { backgroundColor: colors.moveBtn }]}
                         onPress={() => {
                           if (!storicoPalliniStudente) return;
@@ -1587,7 +1587,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                 )}
               </>
             )}
-            <TouchableOpacity style={{ marginTop: 10, alignItems: 'center' }} onPress={() => setStoricoPalliniStudente(null)}>
+            <TouchableOpacity accessibilityRole="button" style={{ marginTop: 10, alignItems: 'center' }} onPress={() => setStoricoPalliniStudente(null)}>
               <Text style={styles.bottoneSecondarioText}>{t('fatto', lang) || 'Fatto'}</Text>
             </TouchableOpacity>
           </View>
@@ -1613,18 +1613,18 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                 keyboardType="number-pad"
               />
             </View>
-            <TouchableOpacity style={[styles.bottoneAzioneTerza, { backgroundColor: colors.danger }]} onPress={() => eseguiAzioneTerzoPallino(AZIONI_TERZO_PALLINO.BLOCCA)}>
+            <TouchableOpacity accessibilityRole="button" style={[styles.bottoneAzioneTerza, { backgroundColor: colors.danger }]} onPress={() => eseguiAzioneTerzoPallino(AZIONI_TERZO_PALLINO.BLOCCA)}>
               <Text style={styles.bottonePrimarioText}>{t('aulaStudioAzioneBlocca', lang)}</Text>
             </TouchableOpacity>
             {studenteAzione && !prenotazioneGiaFinita(studenteAzione) && (
-              <TouchableOpacity style={[styles.bottoneAzioneTerza, { backgroundColor: colors.warning }]} onPress={() => eseguiAzioneTerzoPallino(AZIONI_TERZO_PALLINO.RIFIUTA)}>
+              <TouchableOpacity accessibilityRole="button" style={[styles.bottoneAzioneTerza, { backgroundColor: colors.warning }]} onPress={() => eseguiAzioneTerzoPallino(AZIONI_TERZO_PALLINO.RIFIUTA)}>
                 <Text style={[styles.bottonePrimarioText, { color: colors.warningText }]}>{t('aulaStudioAzioneRifiuta', lang)}</Text>
               </TouchableOpacity>
             )}
-            <TouchableOpacity style={[styles.bottoneAzioneTerza, { backgroundColor: colors.moveBtn }]} onPress={() => eseguiAzioneTerzoPallino(AZIONI_TERZO_PALLINO.ALTRA_POSSIBILITA)}>
+            <TouchableOpacity accessibilityRole="button" style={[styles.bottoneAzioneTerza, { backgroundColor: colors.moveBtn }]} onPress={() => eseguiAzioneTerzoPallino(AZIONI_TERZO_PALLINO.ALTRA_POSSIBILITA)}>
               <Text style={[styles.bottonePrimarioText, { color: colors.textMain }]}>{t('aulaStudioAzioneAltraPossibilita', lang)}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={{ marginTop: 10, alignItems: 'center' }} onPress={() => setStudenteAzione(null)}>
+            <TouchableOpacity accessibilityRole="button" style={{ marginTop: 10, alignItems: 'center' }} onPress={() => setStudenteAzione(null)}>
               <Text style={styles.bottoneSecondarioText}>{t('annulla', lang) || 'Annulla'}</Text>
             </TouchableOpacity>
           </View>
@@ -1648,7 +1648,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
             </Text>
 
             {!assegnaAperto && (
-              <TouchableOpacity style={[styles.bottonePrimario, { marginBottom: 10 }]} onPress={apriAssegna}>
+              <TouchableOpacity accessibilityRole="button" style={[styles.bottonePrimario, { marginBottom: 10 }]} onPress={apriAssegna}>
                 <Text style={styles.bottonePrimarioText}>+ {lang === 'ar' ? 'تعيين مناوبة' : 'Assegna un turno'}</Text>
               </TouchableOpacity>
             )}
@@ -1662,7 +1662,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                 </Text>
 
                 <Text style={styles.etichettaAssegna}>{lang === 'ar' ? 'المعلم' : 'Insegnante'}</Text>
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   style={styles.dropdownTrigger}
                   onPress={() => {
                     setAssegnaInsegnanteRicerca('');
@@ -1683,7 +1683,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                 >
                   <TouchableOpacity style={styles.overlay} activeOpacity={1} onPress={() => setAssegnaInsegnanteDropdownAperto(false)}>
                     <TouchableOpacity activeOpacity={1} style={styles.dropdownRicercaBox} onPress={() => {}}>
-                      <TextInput
+                      <TextInput accessibilityLabel={lang === 'ar' ? 'بحث عن معلم...' : 'Cerca insegnante...'}
                         style={styles.input}
                         placeholder={lang === 'ar' ? 'بحث عن معلم...' : 'Cerca insegnante...'}
                         placeholderTextColor={colors.placeholder}
@@ -1696,7 +1696,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                           <Text style={styles.testoInfo}>{lang === 'ar' ? 'لا نتائج' : 'Nessun insegnante trovato.'}</Text>
                         ) : (
                           insegnantiFiltrati.map((ins) => (
-                            <TouchableOpacity
+                            <TouchableOpacity accessibilityRole="button"
                               key={ins.uid}
                               style={[styles.dropdownOption, assegnaInsegnanteUid === ins.uid && styles.dropdownOptionActive]}
                               onPress={() => {
@@ -1716,7 +1716,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                 </Modal>
 
                 <Text style={styles.etichettaAssegna}>{lang === 'ar' ? 'اليوم' : 'Giorno'}</Text>
-                <TouchableOpacity style={styles.casellaGiorno} onPress={() => setAssegnaGiornoPopupAperto(true)}>
+                <TouchableOpacity accessibilityRole="button" style={styles.casellaGiorno} onPress={() => setAssegnaGiornoPopupAperto(true)}>
                   <Text style={styles.casellaGiornoText}>{numArabo(assegnaData, lang)}</Text>
                   <Text style={styles.casellaSceltaIcona}>📅</Text>
                 </TouchableOpacity>
@@ -1736,7 +1736,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                     const fasciaStr = `${f.inizio}-${f.fine}`;
                     const attiva = assegnaFasceScelte.includes(fasciaStr);
                     return (
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         key={fasciaStr}
                         style={[styles.chipFasciaSelettore, attiva && styles.chipFasciaSelettoreAttiva]}
                         onPress={() => toggleAssegnaFascia(fasciaStr)}
@@ -1748,7 +1748,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                 </View>
 
                 <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     style={[styles.bottoneSecondario, { flex: 1 }]}
                     onPress={() => {
                       setAssegnaAperto(false);
@@ -1757,7 +1757,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                   >
                     <Text style={styles.bottoneSecondarioText}>{t('annulla', lang)}</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     style={[styles.bottonePrimario, { flex: 1 }, assegnaInCorso && { opacity: 0.6 }]}
                     onPress={confermaAssegnaTurno}
                     disabled={assegnaInCorso}
@@ -1779,10 +1779,10 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
                         {dataArabo(r.data, lang)} — {numArabo(r.fasce.join(', '), lang)}
                       </Text>
                       <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
-                        <TouchableOpacity style={[styles.bottonePrimario, { backgroundColor: colors.danger, flex: 1 }]} onPress={() => decidiTurno(r, 'rifiutata')}>
+                        <TouchableOpacity accessibilityRole="button" style={[styles.bottonePrimario, { backgroundColor: colors.danger, flex: 1 }]} onPress={() => decidiTurno(r, 'rifiutata')}>
                           <Text style={styles.bottonePrimarioText}>{lang === 'ar' ? 'رفض' : 'Rifiuta'}</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.bottonePrimario, { backgroundColor: colors.success, flex: 1 }]} onPress={() => decidiTurno(r, 'confermata')}>
+                        <TouchableOpacity accessibilityRole="button" style={[styles.bottonePrimario, { backgroundColor: colors.success, flex: 1 }]} onPress={() => decidiTurno(r, 'confermata')}>
                           <Text style={styles.bottonePrimarioText}>{lang === 'ar' ? 'تأكيد' : 'Conferma'}</Text>
                         </TouchableOpacity>
                       </View>
@@ -1792,7 +1792,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
               </ScrollView>
             )}
 
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={{ marginTop: 10, alignItems: 'center' }}
               onPress={() => {
                 setAssegnaAperto(false);
@@ -1817,7 +1817,7 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     iconaTonda: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
     iconaTondaText: { fontSize: 15, color: colors.textMain },
     badgeContatore: { position: 'absolute', top: -4, right: -4, backgroundColor: colors.danger, borderRadius: 9, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 },
-    badgeContatoreText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700' },
+    badgeContatoreText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
     bannerRestrizione: { backgroundColor: colors.surfaceAlt, borderRadius: 10, borderWidth: 1, borderColor: colors.primary, padding: 12, marginBottom: 14 },
     bannerRestrizioneText: { color: colors.textMain, fontWeight: '700', fontSize: 13 },
     bannerRestrizioneSub: { color: colors.warning, fontSize: 12, marginTop: 4, fontWeight: '600' },
@@ -1832,7 +1832,7 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     selettoreEtichetta: {
       color: colors.textSub,
       fontWeight: '700',
-      fontSize: 11,
+      fontSize: 12,
       textTransform: 'uppercase',
       letterSpacing: 0.4,
       marginBottom: 8,
@@ -1877,7 +1877,7 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     legendaRiga: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
     legendaVoce: { flexDirection: 'row', alignItems: 'center', gap: 5 },
     legendaPallino: { width: 12, height: 12, borderRadius: 6, borderWidth: 1 },
-    legendaText: { color: colors.textMuted, fontSize: 11 },
+    legendaText: { color: colors.textMuted, fontSize: 12 },
     tableScrollWrap: { marginBottom: 20 },
     tableCard: {
       backgroundColor: colors.surface,
@@ -1894,7 +1894,7 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
       paddingVertical: 10,
       paddingHorizontal: 8,
     },
-    tableHeaderCell: { color: colors.textMuted, fontWeight: '700', fontSize: 11, paddingHorizontal: 4, textAlign: isRTL ? 'right' : 'left' },
+    tableHeaderCell: { color: colors.textMuted, fontWeight: '700', fontSize: 12, paddingHorizontal: 4, textAlign: isRTL ? 'right' : 'left' },
     tableRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1905,7 +1905,7 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     },
     tableRowAlt: { backgroundColor: colors.surfaceAlt },
     tableCell: { color: colors.textMain, fontSize: 12, paddingHorizontal: 4, textAlign: isRTL ? 'right' : 'left' },
-    tableSubBadge: { color: colors.textMuted, fontSize: 10, paddingHorizontal: 4, marginTop: 1, textAlign: isRTL ? 'right' : 'left' },
+    tableSubBadge: { color: colors.textMuted, fontSize: 12, paddingHorizontal: 4, marginTop: 1, textAlign: isRTL ? 'right' : 'left' },
     pallinoTondo: { width: 16, height: 16, borderRadius: 8, borderWidth: 1 },
     tendinaPresenza: {
       flex: 1,
@@ -1917,11 +1917,11 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
       paddingVertical: 6,
       paddingHorizontal: 8,
     },
-    tendinaPresenzaText: { fontSize: 11, fontWeight: '700', flex: 1, textAlign: isRTL ? 'right' : 'left' },
+    tendinaPresenzaText: { fontSize: 12, fontWeight: '700', flex: 1, textAlign: isRTL ? 'right' : 'left' },
     tendinaPresenzaFreccia: { fontSize: 9, marginLeft: isRTL ? 0 : 4, marginRight: isRTL ? 4 : 0 },
     chipPresenza: { paddingVertical: 5, paddingHorizontal: 9, borderRadius: 8, borderWidth: 1, borderColor: colors.border, marginRight: 6, marginBottom: 4 },
     chipPresenzaAttiva: { backgroundColor: colors.primary, borderColor: colors.primary },
-    chipPresenzaText: { color: colors.textMuted, fontSize: 11, fontWeight: '600' },
+    chipPresenzaText: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
     chipPresenzaTextAttiva: { color: colors.primaryText },
     bottonePallino: { paddingVertical: 6, paddingHorizontal: 8 },
     bottonePallinoText: { fontSize: 16, color: colors.textMuted },
@@ -1978,12 +1978,12 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
       borderColor: colors.border,
     },
     rigaStoricoTesto: { color: colors.textMain, fontSize: 13, fontWeight: '600' },
-    rigaStoricoFreccia: { color: colors.primary, fontSize: 14, fontWeight: '700' },
+    rigaStoricoFreccia: { color: colors.accento, fontSize: 14, fontWeight: '700' },
     rigaStoricoPallino: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.border },
     rigaStoricoPallinoNumero: { color: colors.textMuted, fontWeight: '700', fontSize: 12, width: 24 },
     rigaStoricoPallinoData: { color: colors.textMain, fontSize: 12, fontWeight: '700' },
     rigaStoricoPallinoMotivo: { color: colors.textMuted, fontSize: 12, marginTop: 2 },
-    rigaStoricoPallinoAutore: { color: colors.textMuted, fontSize: 11, fontStyle: 'italic', marginTop: 2 },
+    rigaStoricoPallinoAutore: { color: colors.textMuted, fontSize: 12, fontStyle: 'italic', marginTop: 2 },
     rigaStoricoBlocco: { backgroundColor: colors.surfaceAlt, borderRadius: 10, borderWidth: 1, borderColor: colors.danger, padding: 10, marginTop: 10 },
     rigaStoricoBloccoTitolo: { color: colors.danger, fontWeight: '700', fontSize: 12 },
     rigaProvvedimento: { flexDirection: 'row', gap: 8, marginTop: 12, flexWrap: 'wrap' },
@@ -1996,24 +1996,24 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     chipSezioneText: { color: colors.textMain, fontWeight: '700', fontSize: 14 },
     chipSezioneTextAttiva: { color: colors.primaryText },
     badgeSezione: { backgroundColor: colors.warning, borderRadius: 9, minWidth: 18, height: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
-    badgeSezioneText: { color: colors.warningText, fontSize: 11, fontWeight: '700' },
+    badgeSezioneText: { color: colors.warningText, fontSize: 12, fontWeight: '700' },
     bannerRichieste: { backgroundColor: colors.warning, borderRadius: 10, paddingVertical: 9, paddingHorizontal: 12, marginBottom: 10 },
     bannerRichiesteText: { color: colors.warningText, fontWeight: '700', fontSize: 13 },
     rigaGiorno: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 },
-    linkTesto: { color: colors.primary, fontWeight: '700', fontSize: 13 },
+    linkTesto: { color: colors.accento, fontWeight: '700', fontSize: 13 },
     rigaRiepilogo: { flexDirection: 'row', gap: 6, marginBottom: 10 },
     casellaRiepilogo: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: 10, backgroundColor: colors.surfaceAlt },
     numeroRiepilogo: { color: colors.textMain, fontSize: 18, fontWeight: '700' },
-    etichettaRiepilogo: { color: colors.textSub, fontSize: 11, marginTop: 1 },
+    etichettaRiepilogo: { color: colors.textSub, fontSize: 12, marginTop: 1 },
     infoFascia: { color: colors.textSub, fontSize: 12, marginBottom: 8 },
     elencoStudenti: { borderTopWidth: 1, borderColor: colors.border, marginBottom: 8 },
     rigaStudente: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 4, borderBottomWidth: 1, borderColor: colors.border },
     rigaStudenteAllarme: { backgroundColor: colors.danger + '1A' },
     rigaStudenteInfo: { flexGrow: 1, flexBasis: 260, flexDirection: 'row', alignItems: 'center', gap: 6 },
     nomeStudente: { color: colors.textMain, fontSize: 14, fontWeight: '700' },
-    sottoStudente: { color: colors.textSub, fontSize: 11 },
+    sottoStudente: { color: colors.textSub, fontSize: 12 },
     zonaPallini: { flexDirection: 'row', alignItems: 'center', gap: 4, justifyContent: 'center' },
-    pallinoPiccolo: { width: 10, height: 10, borderRadius: 5, borderWidth: 1 },
+    pallinoPiccolo: { width: 10, height: 10, borderRadius: 6, borderWidth: 1 },
     bottoneMini: { width: 26, height: 26, borderRadius: 6, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
     bottoneMiniText: { color: colors.textMain, fontSize: 15, fontWeight: '700' },
     rigaPresenze: { flexGrow: 1, flexBasis: 300, flexDirection: 'row', gap: 4 },
@@ -2030,17 +2030,17 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     griglia: { gap: 4 },
     rigaGriglia: { flexDirection: 'row', gap: 4, alignItems: 'stretch' },
     cellaOrario: { width: 42, justifyContent: 'center' },
-    testoOrario: { color: colors.textSub, fontSize: 11, fontWeight: '600' },
+    testoOrario: { color: colors.textSub, fontSize: 12, fontWeight: '600' },
     cellaIntestazione: { flex: 1, alignItems: 'center' },
-    intestazioneGiorno: { color: colors.textSub, fontSize: 11, fontWeight: '700' },
-    intestazioneData: { color: colors.textSub, fontSize: 10 },
+    intestazioneGiorno: { color: colors.textSub, fontSize: 12, fontWeight: '700' },
+    intestazioneData: { color: colors.textSub, fontSize: 12 },
     cella: { flex: 1, minHeight: 42, borderRadius: 8, borderWidth: 1, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 2 },
     cellaConfermata: { backgroundColor: colors.success },
     cellaInAttesa: { backgroundColor: colors.warning },
     cellaPassata: { backgroundColor: colors.surface, opacity: 0.45 },
     cellaLibera: { borderWidth: 1, borderStyle: 'dashed', borderColor: colors.primary, backgroundColor: colors.surface },
-    testoCella: { fontSize: 11, fontWeight: '700', textAlign: 'center' },
-    legendaGriglia: { color: colors.textSub, fontSize: 11, marginTop: 8 },
+    testoCella: { fontSize: 12, fontWeight: '700', textAlign: 'center' },
+    legendaGriglia: { color: colors.textSub, fontSize: 12, marginTop: 8 },
     notaStorico: { color: colors.textSub, fontSize: 12, marginBottom: 4 },
     // ---- Stile proporzionato (barra sezioni, filtri, riepilogo, fasce, liste) ----
     segmento: { gap: 4, padding: 4, borderRadius: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: 12 },
@@ -2059,15 +2059,15 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     rigaStat: { gap: 8, marginBottom: 12 },
     casellaStat: { flex: 1, minWidth: 0, paddingVertical: 10, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
     casellaStatNumero: { color: colors.textMain, fontSize: 20, fontWeight: '700', textAlign: isRTL ? 'right' : 'left' },
-    casellaStatEtichetta: { color: colors.textMuted, fontSize: 11, marginTop: 1, textAlign: isRTL ? 'right' : 'left' },
+    casellaStatEtichetta: { color: colors.textMuted, fontSize: 12, marginTop: 1, textAlign: isRTL ? 'right' : 'left' },
     rigaFasce: { flexWrap: 'wrap', gap: 8, marginBottom: 10 },
     casellaFascia: { flexGrow: 1, flexBasis: 100, alignItems: 'center', paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
     casellaFasciaAttiva: { backgroundColor: colors.primary, borderColor: colors.primary },
     casellaFasciaOrario: { color: colors.textMain, fontSize: 14, fontWeight: '700' },
-    casellaFasciaSotto: { color: colors.textMuted, fontSize: 11, marginTop: 1 },
+    casellaFasciaSotto: { color: colors.textMuted, fontSize: 12, marginTop: 1 },
     lista: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, overflow: 'hidden', backgroundColor: colors.surface, marginBottom: 6 },
     listaIntestazione: { alignItems: 'center', gap: 8, paddingVertical: 7, paddingHorizontal: 12, backgroundColor: colors.surfaceAlt },
-    listaIntestazioneTesto: { color: colors.textMuted, fontSize: 11, fontWeight: '700', textAlign: isRTL ? 'right' : 'left' },
+    listaIntestazioneTesto: { color: colors.textMuted, fontSize: 12, fontWeight: '700', textAlign: isRTL ? 'right' : 'left' },
     rigaLista: { alignItems: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 12, borderTopWidth: 1, borderColor: colors.border },
     rigaDaSegnare: { backgroundColor: colors.primary + '14' },
     colonnaNumero: { width: 20, textAlign: 'center' },
@@ -2080,14 +2080,14 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     pallini: { alignItems: 'center', gap: 2, paddingHorizontal: 2 },
     bottoneLettera: { width: 30, height: 30, borderRadius: 7, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
     bottoneLetteraTesto: { fontSize: 13, fontWeight: '700' },
-    legendaLettere: { color: colors.textMuted, fontSize: 11, marginBottom: 10, textAlign: isRTL ? 'right' : 'left' },
+    legendaLettere: { color: colors.textMuted, fontSize: 12, marginBottom: 10, textAlign: isRTL ? 'right' : 'left' },
     bottonePiccolo: { height: 34, paddingHorizontal: 14, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
     bottonePiccoloTesto: { color: colors.textMain, fontWeight: '700', fontSize: 13 },
     rigaLegenda: { flexWrap: 'wrap', gap: 14, marginTop: 8 },
     voceLegenda: { alignItems: 'center', gap: 6 },
     quadratinoLegenda: { width: 12, height: 12, borderRadius: 3, borderWidth: 1 },
     etichettaStato: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: 6, borderWidth: 1 },
-    etichettaStatoTesto: { fontSize: 11, fontWeight: '700' },
+    etichettaStatoTesto: { fontSize: 12, fontWeight: '700' },
     schedaStudente: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, marginTop: 8, backgroundColor: colors.surface },
     rigaDataStudente: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 5, borderBottomWidth: 1, borderColor: colors.border },
   });

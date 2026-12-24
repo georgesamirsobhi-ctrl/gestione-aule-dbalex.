@@ -45,17 +45,17 @@ export default function AulaStudioCalendarioPopup(props: CalendarioPopupProps) {
         <TouchableOpacity activeOpacity={1} style={styles.box} onPress={() => {}}>
           <View style={styles.header}>
             <Text style={styles.titolo} numberOfLines={1}>{titolo}</Text>
-            <TouchableOpacity onPress={onClose}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'إغلاق' : 'Chiudi'} onPress={onClose}>
               <Text style={styles.chiudi}>✕</Text>
             </TouchableOpacity>
           </View>
 
           <View style={styles.navMese}>
-            <TouchableOpacity style={styles.freccia} onPress={() => setMeseVisualizzato((m) => spostaMese(m, -1))}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'السابق' : 'Precedente'} style={styles.freccia} onPress={() => setMeseVisualizzato((m) => spostaMese(m, -1))}>
               <Text style={styles.frecciaText}>‹</Text>
             </TouchableOpacity>
             <Text style={styles.testoMese}>{numArabo(formattaMeseAnno(meseVisualizzato, lang), lang)}</Text>
-            <TouchableOpacity style={styles.freccia} onPress={() => setMeseVisualizzato((m) => spostaMese(m, 1))}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel={lang === 'ar' ? 'التالي' : 'Successivo'} style={styles.freccia} onPress={() => setMeseVisualizzato((m) => spostaMese(m, 1))}>
               <Text style={styles.frecciaText}>›</Text>
             </TouchableOpacity>
           </View>
@@ -66,7 +66,7 @@ export default function AulaStudioCalendarioPopup(props: CalendarioPopupProps) {
               const attivo = giorniAttivi ? giorniAttivi.includes(giornoStr) : true;
               const selezionato = dataSelezionata === giornoStr;
               return (
-                <TouchableOpacity
+                <TouchableOpacity accessibilityRole="button"
                   key={giornoStr}
                   disabled={!attivo}
                   style={[

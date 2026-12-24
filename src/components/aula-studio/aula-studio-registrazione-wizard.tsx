@@ -102,10 +102,10 @@ export default function AulaStudioRegistrazioneWizard(props: AulaStudioSharedPro
         <View>
           <Text style={styles.etichetta}>{t('aulaStudioSceglieTipoScuola', lang)}</Text>
           <View style={styles.rigaScelte}>
-            <TouchableOpacity style={styles.cartaScelta} onPress={() => vaiPasso2('medie')}>
+            <TouchableOpacity accessibilityRole="button" style={styles.cartaScelta} onPress={() => vaiPasso2('medie')}>
               <Text style={styles.cartaSceltaText}>{t('aulaStudioTipoMedie', lang)}</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.cartaScelta} onPress={() => vaiPasso2('ipi')}>
+            <TouchableOpacity accessibilityRole="button" style={styles.cartaScelta} onPress={() => vaiPasso2('ipi')}>
               <Text style={styles.cartaSceltaText}>{t('aulaStudioTipoIpi', lang)}</Text>
             </TouchableOpacity>
           </View>
@@ -114,11 +114,11 @@ export default function AulaStudioRegistrazioneWizard(props: AulaStudioSharedPro
 
       {passo === 2 && (
         <View>
-          <TouchableOpacity style={styles.linkIndietro} onPress={() => setPasso(1)}>
+          <TouchableOpacity accessibilityRole="button" style={styles.linkIndietro} onPress={() => setPasso(1)}>
             <Text style={styles.linkIndietroText}>‹ {t('torna', lang)}</Text>
           </TouchableOpacity>
           <Text style={styles.etichetta}>{t('aulaStudioClasse', lang)}</Text>
-          <TouchableOpacity style={styles.dropdownTrigger} onPress={() => setDropdownClasseAperto(true)}>
+          <TouchableOpacity accessibilityRole="button" style={styles.dropdownTrigger} onPress={() => setDropdownClasseAperto(true)}>
             <Text style={styles.dropdownTriggerText}>{classeScelta || t('aulaStudioSceglieClasse', lang)}</Text>
             <Text style={styles.dropdownArrow}>▼</Text>
           </TouchableOpacity>
@@ -132,7 +132,7 @@ export default function AulaStudioRegistrazioneWizard(props: AulaStudioSharedPro
                   classiFiltrate.map((c) => {
                     const attivo = classeScelta === c.nome;
                     return (
-                      <TouchableOpacity
+                      <TouchableOpacity accessibilityRole="button"
                         key={c.id}
                         style={[styles.dropdownOption, attivo && styles.dropdownOptionActive]}
                         onPress={() => {
@@ -149,7 +149,7 @@ export default function AulaStudioRegistrazioneWizard(props: AulaStudioSharedPro
             </TouchableOpacity>
           </Modal>
 
-          <TouchableOpacity style={styles.bottonePrimario} onPress={vaiPasso3}>
+          <TouchableOpacity accessibilityRole="button" style={styles.bottonePrimario} onPress={vaiPasso3}>
             <Text style={styles.bottonePrimarioText}>{t('avanti', lang)}</Text>
           </TouchableOpacity>
         </View>
@@ -157,12 +157,12 @@ export default function AulaStudioRegistrazioneWizard(props: AulaStudioSharedPro
 
       {passo === 3 && (
         <View>
-          <TouchableOpacity style={styles.linkIndietro} onPress={() => setPasso(2)}>
+          <TouchableOpacity accessibilityRole="button" style={styles.linkIndietro} onPress={() => setPasso(2)}>
             <Text style={styles.linkIndietroText}>‹ {t('torna', lang)}</Text>
           </TouchableOpacity>
 
           <Text style={styles.etichetta}>{t('aulaStudioNumeroInClasse', lang)}</Text>
-          <TextInput
+          <TextInput accessibilityLabel="12"
             style={styles.input}
             value={numeroRegistro}
             onChangeText={setNumeroRegistro}
@@ -173,14 +173,14 @@ export default function AulaStudioRegistrazioneWizard(props: AulaStudioSharedPro
 
           <Text style={styles.etichetta}>{t('nomeCognome', lang)}</Text>
           <View style={styles.rigaDue}>
-            <TextInput
+            <TextInput accessibilityLabel={t('nome', lang) || 'Nome'}
               style={[styles.input, { flex: 1 }]}
               value={nomeStudente}
               onChangeText={setNomeStudente}
               placeholder={t('nome', lang) || 'Nome'}
               placeholderTextColor={colors.placeholder}
             />
-            <TextInput
+            <TextInput accessibilityLabel={t('cognome', lang) || 'Cognome'}
               style={[styles.input, { flex: 1, marginLeft: 8 }]}
               value={cognomeStudente}
               onChangeText={setCognomeStudente}
@@ -195,7 +195,7 @@ export default function AulaStudioRegistrazioneWizard(props: AulaStudioSharedPro
             </Text>
           </View>
 
-          <TouchableOpacity
+          <TouchableOpacity accessibilityRole="button"
             style={[styles.bottonePrimario, salvando && { opacity: 0.6 }]}
             onPress={confermaRegistrazione}
             disabled={salvando}
@@ -245,7 +245,7 @@ const getStyles = (colors: Record<string, string>) =>
     },
     cartaSceltaText: { color: colors.textMain, fontWeight: '700', fontSize: 16 },
     linkIndietro: { marginBottom: 6 },
-    linkIndietroText: { color: colors.primary, fontWeight: '600' },
+    linkIndietroText: { color: colors.accento, fontWeight: '600' },
     dropdownTrigger: {
       flexDirection: 'row',
       alignItems: 'center',

@@ -334,7 +334,7 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
         {auleConsentite.length > 1 && (
           <View style={[styles.rigaAule, { marginBottom: 14 }]}>
             {auleConsentite.map((a) => (
-              <TouchableOpacity key={a.id} style={[styles.chipAula, aulaId === a.id && styles.chipAulaAttiva]} onPress={() => setAulaId(a.id)}>
+              <TouchableOpacity accessibilityRole="button" key={a.id} style={[styles.chipAula, aulaId === a.id && styles.chipAulaAttiva]} onPress={() => setAulaId(a.id)}>
                 <Text style={[styles.chipAulaText, aulaId === a.id && styles.chipAulaTextAttiva]}>{nomeAulaStudio(a, lang)}</Text>
               </TouchableOpacity>
             ))}
@@ -374,13 +374,13 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
               {giorniVeloci.map((g) => {
                 const attivo = dataSelezionata === g;
                 return (
-                  <TouchableOpacity key={g} style={[styles.chipGiorno, attivo && styles.chipGiornoAttivo]} onPress={() => setDataSelezionata(g)}>
+                  <TouchableOpacity accessibilityRole="button" key={g} style={[styles.chipGiorno, attivo && styles.chipGiornoAttivo]} onPress={() => setDataSelezionata(g)}>
                     <Text style={[styles.chipGiornoNome, attivo && styles.chipGiornoTestoAttivo]}>{nomeGiornoBreve(g)}</Text>
                     <Text style={[styles.chipGiornoNumero, attivo && styles.chipGiornoTestoAttivo]}>{numArabo(parseInt(g.substring(8, 10), 10), lang)}</Text>
                   </TouchableOpacity>
                 );
               })}
-              <TouchableOpacity
+              <TouchableOpacity accessibilityRole="button"
                 style={[styles.chipGiorno, styles.chipAltraData, dataFuoriVeloci && styles.chipGiornoAttivo]}
                 onPress={() => setGiornoPopupAperto(true)}
               >
@@ -421,7 +421,7 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
                 const selezionata = fasceSelezionate.includes(fasciaStr);
                 const piena = liberi <= 0;
                 return (
-                  <TouchableOpacity
+                  <TouchableOpacity accessibilityRole="button"
                     key={fasciaStr}
                     disabled={passata}
                     style={[styles.rigaFascia, idx === configAula.fasce.length - 1 && { borderBottomWidth: 0 }, selezionata && styles.rigaFasciaAttiva]}
@@ -450,7 +450,7 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
               })}
             </View>
 
-            <TouchableOpacity
+            <TouchableOpacity accessibilityRole="button"
               style={[styles.bottonePrimario, (inviando || !!statoSanzioni?.blocco || !dataSelezionata || fasceSelezionate.length === 0) && { opacity: 0.6 }]}
               onPress={inviaPrenotazione}
               disabled={inviando || !!statoSanzioni?.blocco || !dataSelezionata}
@@ -502,7 +502,7 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
                   )}
                 </View>
                 {puoCancellare && (
-                  <TouchableOpacity style={styles.bottoneAnnulla} onPress={() => annullaPrenotazione(p)}>
+                  <TouchableOpacity accessibilityRole="button" style={styles.bottoneAnnulla} onPress={() => annullaPrenotazione(p)}>
                     <Text style={styles.bottoneAnnullaText}>{t('cancella', lang) || 'Annulla'}</Text>
                   </TouchableOpacity>
                 )}
@@ -571,7 +571,7 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     // Spazio verso il pulsante "✕": in RTL il mirroring nativo lo sposta a sinistra del
     // titolo, quindi il padding va sul lato opposto rispetto a LTR.
     modalTitle: { color: colors.textMain, fontSize: 18, fontWeight: '700', flex: 1, paddingRight: isRTL ? 0 : 8, paddingLeft: isRTL ? 8 : 0 },
-    closeText: { color: colors.textMain, fontSize: 19 },
+    closeText: { color: colors.textMain, fontSize: 18 },
     rigaFasce: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
     chipFascia: {
       paddingVertical: 10,
@@ -612,10 +612,10 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     cardPrenotazioneAula: { color: colors.textMain, fontWeight: '700', fontSize: 15 },
     cardPrenotazioneDettaglio: { color: colors.textMuted, marginTop: 2 },
     badgeStato: { alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, marginTop: 6 },
-    badgeStatoText: { fontWeight: '700', fontSize: 11 },
+    badgeStatoText: { fontWeight: '700', fontSize: 12 },
     bottoneAnnulla: { borderWidth: 1, borderColor: colors.danger, borderRadius: 8, paddingVertical: 8, paddingHorizontal: 12 },
     bottoneAnnullaText: { color: colors.danger, fontWeight: '700' },
-    testoFasciaIniziata: { color: colors.textMuted, fontSize: 11, maxWidth: 90, textAlign: 'right' },
+    testoFasciaIniziata: { color: colors.textMuted, fontSize: 12, maxWidth: 90, textAlign: 'right' },
     // ---- Pagina unica (giorno → orario → Prenota → Le mie prenotazioni) ----
     rigaTitolo: { flexDirection: 'row', alignItems: 'center', marginBottom: 14, gap: 8 },
     testoPallini: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
@@ -638,13 +638,13 @@ const getStyles = (colors: Record<string, string>, isRTL: boolean) =>
     },
     chipAltraData: { flex: 1.3, borderStyle: 'dashed' },
     chipGiornoAttivo: { backgroundColor: colors.primary, borderColor: colors.primary, borderStyle: 'solid' },
-    chipGiornoNome: { color: colors.textMuted, fontSize: 11, fontWeight: '600' },
+    chipGiornoNome: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
     chipGiornoNumero: { color: colors.textMain, fontSize: 16, fontWeight: '700', marginTop: 2 },
     chipGiornoTestoAttivo: { color: colors.primaryText },
     listaFasce: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, backgroundColor: colors.surface, overflow: 'hidden' },
     rigaFascia: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, paddingHorizontal: 12, borderBottomWidth: 1, borderColor: colors.border, gap: 10 },
     rigaFasciaAttiva: { backgroundColor: colors.surfaceAlt },
-    casella: { width: 20, height: 20, borderRadius: 5, borderWidth: 2, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+    casella: { width: 20, height: 20, borderRadius: 6, borderWidth: 2, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
     casellaAttiva: { backgroundColor: colors.primary, borderColor: colors.primary },
     casellaSpunta: { color: colors.primaryText, fontSize: 12, fontWeight: '800' },
     rigaFasciaOrario: { color: colors.textMain, fontWeight: '700', fontSize: 14, flex: 1 },
