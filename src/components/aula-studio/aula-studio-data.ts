@@ -21,6 +21,8 @@ import {
 import type { AulaStudioAula, ProfiloAulaStudioStudente, RichiestaTurno } from './aula-studio-types';
 import { useEffect, useState } from 'react';
 
+import { inviaAvviso } from '@/utils/invio-avvisi';
+
 import {
   AULA_STUDIO_CONFIG_DEFAULT,
   AULA_STUDIO_PRENOTAZIONI_ATTIVE_DEFAULT,
@@ -179,7 +181,7 @@ export async function salvaAulaStudioConfig(
   if (config.posti > 0) {
     try {
       const promossi = await promuoviListaAttesaAula(db, aulaId, config.posti);
-      if (promossi.length > 0) await avvisaPromossiAulaStudio(db, promossi);
+      if (promossi.length > 0) await avvisaPromossiAulaStudio(promossi);
     } catch (e) {
       console.warn('Promozione lista d\'attesa dopo modifica posti non riuscita:', e);
     }
@@ -597,40 +599,8 @@ export async function promuoviListaAttesaAula(
  * lista d'attesa a "Confermata". Messaggio semplice, in italiano e in arabo,
  * indipendente dalla lingua di chi ha causato la promozione.
  */
-export async function avvisaPromossiAulaStudio(db: Firestore, promossi: PrenotazionePromossa[]): Promise<void> {
-  await Promise.all(
-    promossi.map(async (p) => {
-      if (!p.utenteUid) return;
-      try {
-        const utenteSnap = await getDoc(doc(db, 'users', p.utenteUid));
-        const utente: any = utenteSnap.exists() ? utenteSnap.data() : {};
-        if ((utente.notifichePrefs || {}).esito_prenotazione === false) return;
-        const [aa, mm, gg] = String(p.data).split('-');
-        const dataLeggibile = gg && mm && aa ? `${gg}/${mm}/${aa}` : p.data;
-        const titolo = '✅ Hai il posto in Aula Studio! / ✅ لديك مقعد في قاعة الدراسة!';
-        const corpo =
-          `Si è liberato un posto e ora è tuo: ${p.aulaNome}, ${dataLeggibile}, ore ${p.fascia}. Ti aspettiamo!` +
-          `\nتوفّر مقعد وأصبح لك: ${p.aulaNome}، ${dataLeggibile}، الساعة ${p.fascia}. ننتظرك!`;
-        await addDoc(collection(db, 'notifiche'), {
-          utenteId: p.utenteUid,
-          titolo,
-          corpo,
-          letta: false,
-          createdAt: new Date().toISOString(),
-          tipo: 'aula_studio_promozione',
-        });
-        if (utente.pushToken) {
-          await fetch('https://exp.host/--/api/v2/push/send', {
-            method: 'POST',
-            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-            body: JSON.stringify({ to: utente.pushToken, title: titolo, body: corpo, sound: 'default' }),
-          }).catch(() => {});
-        }
-      } catch (e) {
-        console.warn('Avviso promozione Aula Studio non inviato:', e);
-      }
-    })
-  );
+export async function avvisaPromossiAulaStudio(promossi: PrenotazionePromossa[]): Promise<void> {
+  await Promise.all(promossi.filter((p) => p.utenteUid).map((p) => inviaAvviso('promozione_aula_studio', p.id)));
 }
 
 /** Posizione (1 = il primo) di una prenotazione "In attesa" nella lista d'attesa della sua aula/giorno/fascia. */
@@ -834,13 +804,14 @@ export async function assegnaTurno(
   decisoDaUid: string,
   decisoDaNome: string
 ): Promise<string> {
+  const adesso = Date.now(); // creato e deciso insieme: così l'avviso dice "assegnato", non "confermato"
   const ref = await addDoc(collection(db, COLLEZIONI_AULA_STUDIO.TURNI), {
     ...dati,
     stato: 'confermata',
-    creatoTimestamp: Date.now(),
+    creatoTimestamp: adesso,
     decisoDaUid,
     decisoDaNome,
-    decisoTimestamp: Date.now(),
+    decisoTimestamp: adesso,
   });
   return ref.id;
 }

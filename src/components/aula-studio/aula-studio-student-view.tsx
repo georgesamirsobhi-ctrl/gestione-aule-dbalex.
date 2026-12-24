@@ -253,7 +253,7 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
           TIPI_REGISTRO_AULA_STUDIO.PROMOZIONE_WAITLIST,
           `${promosso.aulaNome} il ${promosso.data} fascia ${promosso.fascia} — ${promosso.nome} ${promosso.cognome} promosso/a da lista d'attesa`
         );
-        await avvisaPromossiAulaStudio(db, [promosso]);
+        await avvisaPromossiAulaStudio([promosso]);
       }
     } catch (e: any) {
       mostraAlert(t('errore', lang), e?.message || t('aulaStudioErroreGenerico', lang));

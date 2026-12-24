@@ -87,8 +87,8 @@ import {
   formattaMeseAnno,
   nomeGiornoSettimana,
 } from '@/utils/etichette';
+import { inviaAvviso } from '@/utils/invio-avvisi';
 import {
-  inviaNotificaPush,
   registraPushTokenDispositivo,
 } from '@/utils/notifiche-push';
 import {
@@ -113,6 +113,7 @@ import {
   puoVedereManualiAmministrativi,
   puoVedereProfili,
   puoVedereRegistroAttivita,
+  utentiVisibili,
 } from '@/utils/permessi';
 import { traduciNomeClasseAr } from '@/utils/nomi-classi';
 import {
@@ -443,6 +444,8 @@ export default function App() {
   const [prenotazioni, setPrenotazioni] = useState<any[]>([]);
   const [dominiLista, setDominiLista] = useState<any[]>([]);
   const [classiLista, setClassiLista] = useState<any[]>([]);
+  // Il proprio profilo, sempre aggiornato. Gli altri utenti li riceve solo chi li gestisce (vedi firestore.rules).
+  const [mioProfilo, setMioProfilo] = useState<any>(null);
   const [utentiLista, setUtentiLista] = useState<any[]>([]);
   const [sezioniLista, setSezioniLista] = useState<any[]>([]);
   // Aula Studio: stato attivo/sospeso delle prenotazioni (Medie e IPI), lo stesso interruttore di Impostazioni → Aula Studio.
@@ -1083,6 +1086,7 @@ export default function App() {
   const handleLogout = async () => {
     setUser(null);
     setUtentiLista([]);
+    setMioProfilo(null);
     setPrenotazioni([]);
     setManutenzioneLista([]);
     setNotificheLista([]);
@@ -1148,7 +1152,7 @@ export default function App() {
           richiestaInsegnanteIl: new Date().toISOString(),
           profiloCompleto: true
         });
-        await avvisaChiConfermaInsegnanti();
+        void inviaAvviso('richiesta_insegnante');
         setProfiloDaCompletare(false);
         mostraAlert('', lang === 'ar'
           ? 'تم إرسال طلبك. ستقوم السكرتارية أو المدير بتأكيد أنك معلم، وبعدها ستظهر لك وظائف المعلمين.'
@@ -1194,26 +1198,6 @@ export default function App() {
   };
 
   // ---- RICHIESTE "SONO UN INSEGNANTE" ----
-  // Avvisa (notifica in app + push) chi può confermare gli insegnanti. Legge gli utenti
-  // direttamente: durante "Completa profilo" la lista utenti può non essere ancora caricata.
-  const avvisaChiConfermaInsegnanti = async () => {
-    try {
-      const snap = await getDocs(collection(db, 'users'));
-      const destinatari = snap.docs
-        .map((d) => ({ id: d.id, ...(d.data() as any) }))
-        .filter((u) => !u.bloccato && haPermesso(u, 'puoConfermareInsegnanti', puoConfermareInsegnanti));
-      const titolo = 'Nuova richiesta insegnante / طلب معلم جديد';
-      const corpo = `${userName || user?.email} (${user?.email}) chiede di essere confermato come insegnante. Impostazioni → Richieste insegnanti.`;
-      await Promise.all(destinatari.map(async (u) => {
-        if ((u.notifichePrefs || {})[CATEGORIE_NOTIFICHE.RICHIESTA_INSEGNANTE] === false) return;
-        await creaNotificaInApp(u.id, titolo, corpo, { richiestaInsegnanteUid: user.uid });
-        if (u.pushToken) await inviaNotificaPush(u.pushToken, titolo, corpo, { richiestaInsegnanteUid: user.uid });
-      }));
-    } catch (e) {
-      console.warn('Avviso richiesta insegnante non inviato:', e);
-    }
-  };
-
   const decidiRichiestaInsegnante = async (utente, conferma: boolean) => {
     try {
       await updateDoc(doc(db, 'users', utente.id), conferma
@@ -1222,18 +1206,7 @@ export default function App() {
         : { richiestaInsegnante: 'rifiutata', profiloCompleto: false, richiestaInsegnanteDecisaDa: userName || user?.email, richiestaInsegnanteDecisaIl: new Date().toISOString() });
       await registraAttivita(TIPI_REGISTRO.MODIFICA_RUOLO_UTENTE,
         conferma ? `${utente.nome || utente.email} confermato come insegnante` : `Richiesta insegnante di ${utente.nome || utente.email} rifiutata`);
-      try {
-        await creaNotificaInApp(utente.id,
-          conferma ? 'Sei stato confermato come insegnante / تم تأكيدك كمعلم' : 'Richiesta insegnante rifiutata / تم رفض طلب المعلم',
-          conferma
-            ? 'Ora vedi le funzioni degli insegnanti (es. turni in Aula Studio). / يمكنك الآن استخدام وظائف المعلمين.'
-            : 'Al prossimo accesso completa di nuovo il profilo. / عند الدخول القادم أكمل ملفك الشخصي من جديد.',
-          {});
-        if (utente.pushToken) {
-          await inviaNotificaPush(utente.pushToken,
-            conferma ? 'Sei stato confermato come insegnante' : 'Richiesta insegnante rifiutata', '', {});
-        }
-      } catch (e) {}
+      void inviaAvviso('esito_insegnante', utente.id);
     } catch (e) {
       mostraAlert(t('errore', lang), e.message);
     }
@@ -1320,7 +1293,7 @@ export default function App() {
   const datiAttivi = !!user && !emailNonVerificata && !profiloDaCompletare;
   // Chi gestisce vede anche l'ultimo anno; agli altri bastano le prenotazioni dal mese in corso.
   const vedeArchivioPrenotazioni = puoApprovarePrenotazioni(userRole) || puoGestireAule(userRole)
-    || Object.values(utentiLista.find((u) => u.id === user?.uid)?.permessiSovrascritti || {}).some((v) => v === true);
+    || Object.values(mioProfilo?.permessiSovrascritti || {}).some((v) => v === true);
 
   // Dati sempre aggiornati: si scaricano una volta, poi il database invia solo le modifiche.
   // (Prima ogni cambio di pagina riscaricava tutto.)
@@ -1344,7 +1317,9 @@ export default function App() {
     const chiusure = [
       ascolta(collection(db, 'aule'), (l) => setAule(l.sort(perOrdine))),
       ascolta(collection(db, 'classi'), (l) => setClassiLista(l.sort(perOrdine))),
-      ascolta(collection(db, 'users'), setUtentiLista),
+      onSnapshot(doc(db, 'users', user.uid),
+        (snap) => { if (snap.exists()) setMioProfilo({ id: snap.id, ...snap.data() }); },
+        (e) => { console.warn('Profilo non aggiornato:', e); setErroreDati(true); }),
       ascolta(collection(db, 'allowed_domains'), (l) => {
         setDominiLista(l);
         // Copia letta dalle regole di sicurezza: il controllo del dominio vale anche fuori dall'app.
@@ -1368,6 +1343,18 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [datiAttivi, user?.uid, userRole]);
 
+  const elencoUtentiVisibile = mioProfilo ? utentiVisibili(mioProfilo) : 'nessuno';
+  useEffect(() => {
+    if (!datiAttivi || elencoUtentiVisibile === 'nessuno') {
+      setUtentiLista([]);
+      return;
+    }
+    return ascolta(elencoUtentiVisibile === 'tutti'
+      ? collection(db, 'users')
+      : query(collection(db, 'users'), where('role', '==', 'insegnante')), setUtentiLista);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [datiAttivi, user?.uid, elencoUtentiVisibile]);
+
   useEffect(() => {
     if (!datiAttivi) return;
     const oggi = new Date();
@@ -1380,8 +1367,8 @@ export default function App() {
 
   // Ruolo cambiato o account bloccato mentre l'app è aperta: vale subito, senza rientrare.
   useEffect(() => {
-    const io = utentiLista.find((u) => u.id === user?.uid);
-    if (!io) return;
+    const io = mioProfilo;
+    if (!io || io.id !== user?.uid) return;
     if (io.bloccato === true) {
       handleLogout();
       setBlockedMessage(t('accountBloccatoMessaggio', lang));
@@ -1389,7 +1376,7 @@ export default function App() {
     }
     if ((io.role || 'utente') !== userRole) setUserRole(io.role || 'utente');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [utentiLista, user?.uid]);
+  }, [mioProfilo, user?.uid]);
 
   /** Prenotazioni di un mese ('AAAA-MM') o di un anno ('AAAA') intero, anche più vecchie di quelle in memoria. */
   const leggiPrenotazioniPeriodo = async (periodo: string) => {
@@ -1573,30 +1560,6 @@ export default function App() {
   }, [user, emailNonVerificata, profiloDaCompletare, vistaAttiva]);
 
 
-  const creaNotificaInApp = async (destinatarioUid, titolo, corpo, extra) => {
-    if (!destinatarioUid) return;
-    await addDoc(collection(db, 'notifiche'), {
-      utenteId: destinatarioUid,
-      titolo,
-      corpo,
-      letta: false,
-      createdAt: new Date().toISOString(),
-      ...(extra || {})
-    });
-  };
-
-  const inviaNotificaConPreferenza = async (destinatarioUid, categoria, titolo, corpo, extra) => {
-    if (!destinatarioUid) return;
-    const utente = utentiLista.find(u => u.id === destinatarioUid);
-    if (!utente) return;
-    const prefs = utente.notifichePrefs || {};
-    if (prefs[categoria] === false) return;
-
-    await creaNotificaInApp(destinatarioUid, titolo, corpo, extra);
-    if (utente.pushToken) {
-      await inviaNotificaPush(utente.pushToken, titolo, corpo, extra);
-    }
-  };
 
   const toggleNotifica = async (categoria) => {
     const nuovoValore = !notifichePrefs[categoria];
@@ -1806,6 +1769,7 @@ export default function App() {
     let conflittoPersonale = false;
     let saltate = 0;
     let create = 0;
+    let primaCreata: string | null = null;
 
     invioInCorso.current = true;
     setInvioPrenotazione(true);
@@ -1834,6 +1798,7 @@ export default function App() {
           continue;
         }
         create++;
+        primaCreata = primaCreata || idCreata;
         if (conflittoMio) conflittoPersonale = true;
 
         await registraAttivita(
@@ -1851,37 +1816,9 @@ export default function App() {
         return;
       }
 
-      // Notifica agli approvatori
-      // Solo chi può approvare QUESTA prenotazione (reparto, classe, orario) riceve l'avviso.
-      // Se prenota Direttore/Economo la prenotazione è già approvata: nessun avviso.
-      const contestoNuova = contestoApprovazione({
-        aulaId: aulaInPrenotazione.id,
-        sezione: aulaInPrenotazione.sezione || sezioneSelezionata,
-        fasce: fasceSelezionate,
-      });
-      const approvatori = autoApprova ? [] : utentiLista.filter(u =>
-        u.id !== user.uid && puoApprovareUtenteQuesta(u, contestoNuova)
-      );
-      if (approvatori.length > 0) {
-        const titoloIt = t('notificaNuovaRichiestaTitolo', 'it', aulaInPrenotazione.nome);
-        const corpoIt = t('notificaNuovaRichiestaCorpo', 'it', userName, aulaInPrenotazione.nome, dataPrenotazione);
-        const titoloAr = t('notificaNuovaRichiestaTitolo', 'ar', aulaInPrenotazione.nome);
-        const corpoAr = t('notificaNuovaRichiestaCorpo', 'ar', userName, aulaInPrenotazione.nome, dataPrenotazione);
-        const titolo = `${titoloIt} / ${titoloAr}`;
-        const corpo = `${corpoIt}\n${corpoAr}`;
-        const extra = { tipo: 'nuova_richiesta', aulaNome: aulaInPrenotazione.nome, data: dataPrenotazione };
-
-        for (const approvatore of approvatori) {
-          // La prenotazione è già salvata: un avviso non partito non deve farla sembrare fallita.
-          await inviaNotificaConPreferenza(
-            approvatore.id,
-            CATEGORIE_NOTIFICHE.NUOVA_PRENOTAZIONE,
-            titolo,
-            corpo,
-            extra
-          ).catch((e) => console.warn('Avviso non inviato:', e));
-        }
-      }
+      // Il server avvisa solo chi può approvare QUESTA prenotazione (reparto, classe, orario).
+      // Se prenota Direttore/Economo è già approvata: nessun avviso.
+      if (!autoApprova) void inviaAvviso('nuova_prenotazione', primaCreata);
 
       chiudiModalePrenotazione();
 
@@ -1930,23 +1867,7 @@ export default function App() {
       `Prenotazione per ${aulaNome} del ${data} (fasce ${dettagliOrario}) ${approvata ? 'approvata' : 'rifiutata'}`
     );
 
-    const titoloIt = approvata ? t('notificaApprovataTitolo', 'it', aulaNome) : t('notificaRifiutataTitolo', 'it', aulaNome);
-    const corpoIt = approvata ? t('notificaApprovataCorpo', 'it', aulaNome, data, dettagliOrario) : t('notificaRifiutataCorpo', 'it', aulaNome, data, dettagliOrario);
-    const titoloAr = approvata ? t('notificaApprovataTitolo', 'ar', aulaNome) : t('notificaRifiutataTitolo', 'ar', aulaNome);
-    const corpoAr = approvata ? t('notificaApprovataCorpo', 'ar', aulaNome, data, dettagliOrario) : t('notificaRifiutataCorpo', 'ar', aulaNome, data, dettagliOrario);
-    const titolo = `${titoloIt} / ${titoloAr}`;
-    const corpo = `${corpoIt}\n${corpoAr}`;
-
-    const destinatario = utentiLista.find((u) => u.email === utenteEmail);
-    if (destinatario) {
-      await inviaNotificaConPreferenza(
-        destinatario.id,
-        CATEGORIE_NOTIFICHE.ESITO_PRENOTAZIONE,
-        titolo,
-        corpo,
-        { tipo: approvata ? 'approvazione' : 'rifiuto', prenotazioneId: id, aulaNome, data, fasce: fasce || [] }
-      ).catch((e) => console.warn('Avviso non inviato:', e));
-    }
+    void inviaAvviso('esito_prenotazione', id);
   };
 
   const eliminaPrenotazione = async (id) => {
@@ -2647,7 +2568,7 @@ export default function App() {
     }
     try {
       const oraSegnalazione = new Date().toISOString();
-      await addDoc(collection(db, 'manutenzione'), {
+      const segnalazione = await addDoc(collection(db, 'manutenzione'), {
         aulaNome: aulaManutenzioneSelezionata.nome,
         sezione: aulaManutenzioneSelezionata.sezione,
         tipoGuasto: tipoGuastoSelezionato,
@@ -2667,29 +2588,7 @@ export default function App() {
         `Segnalazione per ${aulaManutenzioneSelezionata.nome} di tipo ${etichettaTipoGuasto(tipoGuastoSelezionato, lang)}`
       );
 
-      const destinatariSegnalazione = utentiLista.filter(u => 
-        (puoGestireManutenzione(u.role) || RUOLI_TIPO_SEGRETERIA.includes(u.role)) &&
-        u.id !== user.uid
-      );
-      if (destinatariSegnalazione.length > 0) {
-        const titoloIt = t('notificaNuovaSegnalazioneTitolo', 'it', aulaManutenzioneSelezionata.nome);
-        const corpoIt = t('notificaNuovaSegnalazioneCorpo', 'it', userName, aulaManutenzioneSelezionata.nome, tipoGuastoSelezionato);
-        const titoloAr = t('notificaNuovaSegnalazioneTitolo', 'ar', aulaManutenzioneSelezionata.nome);
-        const corpoAr = t('notificaNuovaSegnalazioneCorpo', 'ar', userName, aulaManutenzioneSelezionata.nome, tipoGuastoSelezionato);
-        const titolo = `${titoloIt} / ${titoloAr}`;
-        const corpo = `${corpoIt}\n${corpoAr}`;
-        const extra = { tipo: 'nuova_segnalazione', aulaNome: aulaManutenzioneSelezionata.nome };
-
-        for (const dest of destinatariSegnalazione) {
-          await inviaNotificaConPreferenza(
-            dest.id,
-            CATEGORIE_NOTIFICHE.NUOVA_SEGNALAZIONE,
-            titolo,
-            corpo,
-            extra
-          );
-        }
-      }
+      void inviaAvviso('nuova_segnalazione', segnalazione.id);
 
       setModalNuovaSegnalazione(false);
       setAulaManutenzioneSelezionata(null);
@@ -2728,47 +2627,8 @@ export default function App() {
     await registraAttivita(tipoAzione, dettaglioAzione);
 
     if (nuovoStato === 'In lavorazione' || nuovoStato === 'Risolto') {
-      const categoria = nuovoStato === 'In lavorazione' 
-        ? CATEGORIE_NOTIFICHE.INIZIO_LAVORO 
-        : CATEGORIE_NOTIFICHE.FINE_LAVORO;
-      
-      const titoloIt = t(nuovoStato === 'In lavorazione' 
-        ? 'notificaSegnalazioneInLavorazioneTitolo' 
-        : 'notificaSegnalazioneRisoltaTitolo', 'it', segnalazioneCorrente.aulaNome);
-      const corpoIt = t(nuovoStato === 'In lavorazione' 
-        ? 'notificaSegnalazioneInLavorazioneCorpo' 
-        : 'notificaSegnalazioneRisoltaCorpo', 'it', segnalazioneCorrente.aulaNome);
-      const titoloAr = t(nuovoStato === 'In lavorazione' 
-        ? 'notificaSegnalazioneInLavorazioneTitolo' 
-        : 'notificaSegnalazioneRisoltaTitolo', 'ar', segnalazioneCorrente.aulaNome);
-      const corpoAr = t(nuovoStato === 'In lavorazione' 
-        ? 'notificaSegnalazioneInLavorazioneCorpo' 
-        : 'notificaSegnalazioneRisoltaCorpo', 'ar', segnalazioneCorrente.aulaNome);
-      const titolo = `${titoloIt} / ${titoloAr}`;
-      const corpo = `${corpoIt}\n${corpoAr}`;
-      const extra = { 
-        tipo: nuovoStato === 'In lavorazione' ? 'segnalazione_in_lavorazione' : 'segnalazione_risolta',
-        segnalazioneId: id,
-        aulaNome: segnalazioneCorrente.aulaNome
-      };
-
-      const destinatariLavoro = utentiLista.filter(u => 
-        (puoGestireManutenzione(u.role) || RUOLI_TIPO_SEGRETERIA.includes(u.role)) &&
-        u.id !== user.uid &&
-        u.email !== segnalazioneCorrente.utenteEmail
-      );
-
-      for (const dest of destinatariLavoro) {
-        await inviaNotificaConPreferenza(
-          dest.id,
-          categoria,
-          titolo,
-          corpo,
-          extra
-        );
-      }
+      void inviaAvviso('stato_segnalazione', id);
     }
-
   };
 
   const eliminaManutenzione = async (id) => {
@@ -3110,7 +2970,7 @@ export default function App() {
     return defaultValueFn(utente.role);
   };
 
-  const currentUserData = utentiLista.find(u => u.id === user?.uid) || { 
+  const currentUserData = (mioProfilo?.id === user?.uid && mioProfilo) || { 
     role: userRole, 
     permessiSovrascritti: {} 
   };
@@ -3201,16 +3061,6 @@ export default function App() {
         cognomeStudente: currentUserData.aulaStudioCognomeStudente,
       }
     : null;
-
-  // Utenti che possono gestire l'Aula Studio (rispettando eventuali override permessi), usato per
-  // notificare le nuove richieste di turno degli insegnanti.
-  const gestoriAulaStudio = useMemo(
-    () =>
-      utentiLista
-        .filter((u) => haPermesso(u, 'puoGestireAulaStudio', puoGestireAulaStudio))
-        .map((u) => ({ uid: u.id, nome: u.nome, role: u.role })),
-    [utentiLista]
-  );
 
   // Insegnanti, usati dal responsabile Aula Studio per assegnare direttamente un turno.
   const insegnantiAulaStudio = useMemo(
@@ -4081,12 +3931,10 @@ export default function App() {
               mostraAlert={mostraAlert}
               canGestireAulaStudio={canGestireAulaStudio}
               registraAttivita={registraAttivita}
-              inviaNotificaConPreferenza={inviaNotificaConPreferenza}
               scriviECondividiExcel={scriviECondividiExcel}
               classiLista={classiLista}
               profiloAulaStudio={profiloAulaStudio}
               onProfiloAulaStudioSalvato={() => {}}
-              gestoriAulaStudio={gestoriAulaStudio}
               richiestaTurnoDaAprireId={richiestaTurnoDaAprireId}
               onRichiestaTurnoAperta={() => setRichiestaTurnoDaAprireId(null)}
               insegnantiAulaStudio={insegnantiAulaStudio}
@@ -4104,12 +3952,10 @@ export default function App() {
               mostraAlert={mostraAlert}
               canGestireAulaStudio={canGestireAulaStudio}
               registraAttivita={registraAttivita}
-              inviaNotificaConPreferenza={inviaNotificaConPreferenza}
               scriviECondividiExcel={scriviECondividiExcel}
               classiLista={classiLista}
               profiloAulaStudio={profiloAulaStudio}
               onProfiloAulaStudioSalvato={() => {}}
-              gestoriAulaStudio={gestoriAulaStudio}
             />
           ) : userRole === 'insegnante' ? (
             <AulaStudioTurniView
@@ -4124,12 +3970,10 @@ export default function App() {
               mostraAlert={mostraAlert}
               canGestireAulaStudio={canGestireAulaStudio}
               registraAttivita={registraAttivita}
-              inviaNotificaConPreferenza={inviaNotificaConPreferenza}
               scriviECondividiExcel={scriviECondividiExcel}
               classiLista={classiLista}
               profiloAulaStudio={profiloAulaStudio}
               onProfiloAulaStudioSalvato={() => {}}
-              gestoriAulaStudio={gestoriAulaStudio}
               richiestaTurnoDaAprireId={richiestaTurnoDaAprireId}
               onRichiestaTurnoAperta={() => setRichiestaTurnoDaAprireId(null)}
             />
@@ -5166,12 +5010,10 @@ export default function App() {
                   mostraAlert={mostraAlert}
                   canGestireAulaStudio={canGestireAulaStudio}
                   registraAttivita={registraAttivita}
-                  inviaNotificaConPreferenza={inviaNotificaConPreferenza}
                   scriviECondividiExcel={scriviECondividiExcel}
                   classiLista={classiLista}
                   profiloAulaStudio={profiloAulaStudio}
                   onProfiloAulaStudioSalvato={() => {}}
-                  gestoriAulaStudio={gestoriAulaStudio}
                 />
               )}
 

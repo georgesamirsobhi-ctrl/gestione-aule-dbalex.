@@ -6,6 +6,7 @@
 // una volta confermata, l'insegnante apre la pagina Appello, limitata a quella
 // aula/giorno/fascia (sbloccata pochi minuti prima — vedi AulaStudioResponsabileView).
 // ============================================================================
+import { inviaAvviso } from '@/utils/invio-avvisi';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
@@ -46,8 +47,6 @@ export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
     t,
     mostraAlert,
     registraAttivita,
-    inviaNotificaConPreferenza,
-    gestoriAulaStudio,
     richiestaTurnoDaAprireId,
     onRichiestaTurnoAperta,
   } = props;
@@ -175,21 +174,7 @@ export default function AulaStudioTurniView(props: AulaStudioSharedProps) {
         fasce: [fascia],
       });
       await registraAttivita(TIPI_REGISTRO_AULA_STUDIO.RICHIESTA_TURNO, `${userName} — ${aulaCorrente.nome} ${data} ${fascia}`);
-      const gestoriDaAvvisare = (gestoriAulaStudio || []).filter((g) => {
-        const tipoConsentito = aulaStudioTipoScuolaConsentito(g.role || '');
-        return !tipoConsentito || tipoConsentito === aulaCorrente.tipoScuola;
-      });
-      await Promise.all(
-        gestoriDaAvvisare.map((g) =>
-          inviaNotificaConPreferenza(
-            g.uid,
-            'richiesta_turno_aula_studio',
-            lang === 'ar' ? 'طلب مناوبة جديد' : 'Nuova richiesta di turno',
-            `${userName} — ${aulaCorrente.nome} — ${data} — ${fascia}`,
-            { richiestaTurnoId: id }
-          )
-        )
-      );
+      void inviaAvviso('richiesta_turno', id);
       setRichiestaDaConfermare(null);
       mostraAlert('', lang === 'ar' ? 'تم إرسال الطلب. ستصلك رسالة عند التأكيد.' : 'Richiesta inviata. Riceverai un messaggio quando viene confermata.');
     } catch (e: any) {

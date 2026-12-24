@@ -26,7 +26,7 @@
     "expo-updates": "~57.0.29",
     "expo-web-browser": "~57.0.2",
     "firebase": "^12.17.1",
-    "firebase-admin": "^12.7.0",
+    "firebase-admin": "^14.7.0",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-native": "0.86.2",
@@ -36,13 +36,14 @@
     "react-native-screens": "~4.26.0",
     "react-native-web": "~0.21.0",
     "react-native-worklets": "0.10.1",
-    "xlsx": "^0.18.5"
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.2",
     "@types/react": "~19.2.2",
     "tsx": "^4.23.16",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "esbuild": "^0.28.2"
   },
   "scripts": {
     "start": "expo start",
@@ -53,8 +54,21 @@
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/unita/*.test.ts",
-    "test:regole": "firebase emulators:exec --only firestore --project demo-gestione-aule \"tsx --test tests/regole/*.test.ts\"",
-    "emulatori": "firebase emulators:start --only firestore,auth --project demo-gestione-aule"
+    "test:regole": "firebase emulators:exec --only firestore,auth --project demo-gestione-aule \"tsx --test --test-concurrency=1 tests/regole/*.test.ts tests/server/*.test.ts\"",
+    "server:prova": "tsx tests/strumenti/server-prova.ts",
+    "emulatori": "firebase emulators:start --only firestore,auth --project demo-gestione-aule",
+    "server:regole": "node scripts/regole-server.js"
   },
-  "private": true
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "overrides": {
+    "@firebase/firestore": {
+      "@grpc/grpc-js": "^1.13.6"
+    },
+    "xcode": {
+      "uuid": "^11.1.1"
+    }
+  }
 }

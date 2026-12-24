@@ -17,6 +17,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
+import { inviaAvviso } from '@/utils/invio-avvisi';
 import AulaStudioCalendarioPopup from './aula-studio-calendario-popup';
 import {
   AZIONI_TERZO_PALLINO,
@@ -108,7 +109,6 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
     t,
     mostraAlert,
     registraAttivita,
-    inviaNotificaConPreferenza,
     scriviECondividiExcel,
     restrizione,
     richiestaTurnoDaAprireId,
@@ -438,7 +438,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
             TIPI_REGISTRO_AULA_STUDIO.PROMOZIONE_WAITLIST,
             `${promosso.aulaNome} il ${promosso.data} fascia ${promosso.fascia} — ${promosso.nome} ${promosso.cognome} promosso/a da lista d'attesa`
           );
-          await avvisaPromossiAulaStudio(db, [promosso]);
+          await avvisaPromossiAulaStudio([promosso]);
         }
       }
       // ALTRA_POSSIBILITA: nessun blocco attivo (rimosso sopra se presente), solo registro attività.
@@ -486,19 +486,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
       esito === 'confermata' ? TIPI_REGISTRO_AULA_STUDIO.CONFERMA_TURNO : TIPI_REGISTRO_AULA_STUDIO.RIFIUTO_TURNO,
       `${r.insegnanteNome} — ${r.aulaNome} ${r.data} ${r.fasce.join(', ')}`
     );
-    await inviaNotificaConPreferenza(
-      r.insegnanteUid,
-      'esito_turno_aula_studio',
-      esito === 'confermata'
-        ? lang === 'ar'
-          ? 'تم تأكيد طلب الدور'
-          : 'Richiesta turno confermata'
-        : lang === 'ar'
-        ? 'تم رفض طلب الدور'
-        : 'Richiesta turno rifiutata',
-      `${r.aulaNome} — ${r.data} — ${r.fasce.join(', ')}`,
-      { richiestaTurnoId: r.id }
-    );
+    void inviaAvviso('esito_turno', r.id);
   };
 
   // ---- Assegnazione diretta di un turno a un insegnante (senza attendere una sua richiesta) ----
@@ -546,13 +534,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
         TIPI_REGISTRO_AULA_STUDIO.CONFERMA_TURNO,
         `${insegnante.nome} — ${aulaCorrente.nome} ${assegnaData} ${assegnaFasceScelte.join(', ')} (assegnato direttamente)`
       );
-      await inviaNotificaConPreferenza(
-        insegnante.uid,
-        'esito_turno_aula_studio',
-        lang === 'ar' ? 'تم تعيين مناوبة لك' : 'Ti è stato assegnato un turno',
-        `${aulaCorrente.nome} — ${assegnaData} — ${assegnaFasceScelte.join(', ')}`,
-        { richiestaTurnoId: id }
-      );
+      void inviaAvviso('esito_turno', id);
       setAssegnaAperto(false);
       setTurniPopupAperto(false);
       mostraAlert('', lang === 'ar' ? 'تم تعيين المناوبة' : 'Turno assegnato.');
@@ -582,12 +564,7 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
               TIPI_REGISTRO_AULA_STUDIO.SCADENZA_TURNO,
               `${r.insegnanteNome} — ${r.aulaNome} ${r.data} ${r.fasce.join(', ')}`
             );
-            inviaNotificaConPreferenza(
-              r.insegnanteUid,
-              'esito_turno_aula_studio',
-              lang === 'ar' ? 'انتهت صلاحية طلب الدور' : 'Richiesta turno scaduta',
-              `${r.aulaNome} — ${r.data} — ${r.fasce.join(', ')}`
-            );
+            void inviaAvviso('esito_turno', r.id);
           })
           .catch(() => {});
       });

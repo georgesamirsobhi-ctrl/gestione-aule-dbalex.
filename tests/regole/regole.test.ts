@@ -21,6 +21,9 @@ const UTENTI: Record<string, any> = {
   segNo: { role: 'segreteria', permessiSovrascritti: { puoGestireUtenti: false, puoModificareProfili: false, puoGestireBlocchi: false, puoGestireAule: false } },
   stuSi: { role: 'studente', permessiSovrascritti: { puoGestireClassi: true } },
   soloBlocchi: { role: 'utente', permessiSovrascritti: { puoGestireBlocchi: true } },
+  ass: { role: 'assistenteAulaStudioIpi' }, pre: { role: 'presideAbm' },
+  vede: { role: 'utente', permessiSovrascritti: { puoVedereProfili: true } },
+  segNo2: { role: 'segreteria', permessiSovrascritti: { puoGestireUtenti: false, puoModificareProfili: false, puoGestireBlocchi: false, puoVedereProfili: false, puoEsportareUtentiPrenotazioni: false, puoConfermareInsegnanti: false, puoGestireAulaStudio: false } },
   creato: { role: 'studente', creatoDaGestore: true },
 };
 const mail = (u: string) => `${u}@scuola.it`;
@@ -48,7 +51,7 @@ const pren = (u: string, extra = {}) => ({ aulaId: 'a1', aulaNome: 'A', data: '2
 const studente = (u: string, chiave: string) => ({ nome: u, cognome: '', numero: '1', classe: 'c', chiaveStudente: chiave, utenteUid: u, utenteEmail: mail(u) });
 
 test('un estraneo non legge i dati della scuola', async () => {
-  for (const c of ['users', 'prenotazioni', 'manutenzione', 'aulaStudioPrenotazioni']) {
+  for (const c of ['prenotazioni', 'manutenzione', 'aulaStudioPrenotazioni']) {
     await assertFails(getDocs(collection(come('estraneo'), c)));
     await assertFails(getDocs(collection(come('stu', false), c)));
     await assertFails(getDocs(collection(come('bloc'), c)));
@@ -57,6 +60,21 @@ test('un estraneo non legge i dati della scuola', async () => {
   }
   await assertSucceeds(getDoc(doc(come('stu', false), 'users', 'stu')));
   await assertFails(getDocs(collection(come('dir'), 'collezioneSconosciuta')));
+});
+
+test('i dati degli altri utenti li legge solo chi li gestisce', async () => {
+  const tutti = (u: string, verificata = true) => getDocs(collection(come(u, verificata), 'users'));
+  const insegnanti = (u: string) => getDocs(query(collection(come(u), 'users'), where('role', '==', 'insegnante')));
+  for (const u of ['stu', 'ins', 'tevt', 'man', 'ass', 'creato', 'segNo2', 'bloc', 'estraneo']) {
+    await assertFails(tutti(u));
+    if (u !== 'stu2') await assertFails(getDoc(doc(come(u), 'users', 'stu2')));
+    await assertFails(getDocs(query(collection(come(u), 'users'), where('email', '==', mail('dir')))));
+  }
+  for (const u of ['stu', 'ins', 'tevt', 'man', 'ass', 'seg']) await assertSucceeds(getDoc(doc(come(u), 'users', u)));
+  for (const u of ['dir', 'eco', 'seg', 'pre', 'vede', 'soloBlocchi']) await assertSucceeds(tutti(u));
+  await assertFails(tutti('seg', false));
+  for (const u of ['stu', 'tevt', 'man']) await assertFails(insegnanti(u));
+  assert.equal((await insegnanti('ass')).size, 1);
 });
 
 test('registrazione: solo come utente e solo dai domini ammessi', async () => {
@@ -118,7 +136,9 @@ test('notifiche: ognuno solo le proprie', async () => {
   await assertFails(getDocs(collection(come('stu'), 'notifiche')));
   await assertFails(getDoc(doc(come('stu2'), 'notifiche', 'n1')));
   await assertSucceeds(updateDoc(doc(come('stu'), 'notifiche', 'n1'), { letta: true }));
-  await assertSucceeds(addDoc(collection(come('stu'), 'notifiche'), { utenteId: 'seg', titolo: 'a', corpo: 'b', letta: false, createdAt: 'x' }));
+  const nuova = { utenteId: 'stu2', titolo: 'a', corpo: 'b', letta: false, createdAt: 'x' };
+  for (const u of ['stu', 'ins', 'tevt', 'man', 'ass']) await assertFails(addDoc(collection(come(u), 'notifiche'), nuova));
+  await assertSucceeds(addDoc(collection(come('seg'), 'notifiche'), nuova));
 });
 
 test('manutenzione: solo a proprio nome', async () => {

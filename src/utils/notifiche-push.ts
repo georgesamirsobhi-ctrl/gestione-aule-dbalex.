@@ -60,27 +60,3 @@ export const registraPushTokenDispositivo = async () => {
     return null;
   }
 };
-
-/** Invia una notifica push tramite il servizio Expo a un token già registrato. */
-export const inviaNotificaPush = async (pushToken, titolo, corpo, extra) => {
-  if (!pushToken) return;
-  try {
-    await fetch('https://exp.host/--/api/v2/push/send', {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Accept-encoding': 'gzip, deflate',
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        to: pushToken,
-        title: titolo,
-        body: corpo,
-        sound: 'default',
-        data: extra || {}
-      })
-    });
-  } catch (e) {
-    console.warn('Invio notifica push non riuscito:', e);
-  }
-};

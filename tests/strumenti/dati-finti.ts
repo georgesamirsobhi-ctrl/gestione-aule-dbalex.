@@ -1,6 +1,6 @@
 // Riempie gli emulatori locali con dati finti per guardare l'app. Non può toccare i dati veri:
 // scrive solo su 127.0.0.1. Uso: npx tsx tests/strumenti/dati-finti.ts
-const P = 'gestione-aule-f9286';
+const P = 'demo-gestione-aule';
 const AUTH = 'http://127.0.0.1:9099';
 const DB = `http://127.0.0.1:8085/v1/projects/${P}/databases/(default)/documents`;
 const h = { 'Content-Type': 'application/json', Authorization: 'Bearer owner' };
@@ -15,10 +15,12 @@ const metti = async (percorso: string, dati: any) => {
 const giorno = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 async function main() {
-  for (const [uid, role, nome] of [['direttore', 'gestore', 'Direttore Prova'], ['studente', 'studente', 'Studente Prova'], ['segreteria', 'segreteria', 'Segreteria Prova']]) {
+  for (const [uid, role, nome] of [['direttore', 'gestore', 'Direttore Prova'], ['studente', 'studente', 'Studente Prova'], ['segreteria', 'segreteria', 'Segreteria Prova'],
+    ['insegnante', 'insegnante', 'Insegnante Prova'], ['manutentore', 'manutentore', 'Manutentore Prova'], ['tevt', 'TEVT', 'Tevt Prova'],
+    ['assistente', 'assistenteAulaStudioIpi', 'Assistente Prova'], ['preside', 'presideAbm', 'Preside Prova'], ['nuovo', 'utente', 'Nuovo Prova']]) {
     const r = await fetch(`${AUTH}/identitytoolkit.googleapis.com/v1/projects/demo-gestione-aule/accounts`, { method: 'POST', headers: h, body: JSON.stringify({ localId: uid, email: `${uid}@prova.test`, password: 'prova-locale', emailVerified: true }) });
     if (!r.ok && !(await r.text()).includes('DUPLICATE')) throw new Error('auth');
-    await metti(`users/${uid}`, { nome, email: `${uid}@prova.test`, role, profiloCompleto: true, createdAt: new Date().toISOString(), aulaStudioProfiloCompletato: true, aulaStudioTipoScuola: 'ipi', aulaStudioClasse: '2A', aulaStudioNumeroRegistro: '5', aulaStudioNomeStudente: nome, aulaStudioCognomeStudente: 'P', notifichePrefs: {} });
+    await metti(`users/${uid}`, { nome, email: `${uid}@prova.test`, role, profiloCompleto: uid !== 'nuovo', createdAt: new Date().toISOString(), aulaStudioProfiloCompletato: true, aulaStudioTipoScuola: 'ipi', aulaStudioClasse: '2A', aulaStudioNumeroRegistro: '5', aulaStudioNomeStudente: nome, aulaStudioCognomeStudente: 'P', notifichePrefs: {} });
   }
   const sez = [['Scuola Base', 'base'], ['Scuola Professionale', 'professionale'], ['TEVT', 'tevt'], ['Comuni', 'comuni']];
   for (let i = 0; i < 4; i++) await metti(`sezioni/s${i}`, { nome: sez[i][0], chiave: sez[i][1], ordine: i });

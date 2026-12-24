@@ -21,7 +21,7 @@ for (const chiave of [
   'puoGestireUtenti', 'puoModificareProfili', 'puoGestireBlocchi', 'puoApprovarePrenotazioni', 'puoGestireAule',
   'puoGestireClassi', 'puoGestireManutenzione', 'puoGestireAulaStudio', 'puoConfermareInsegnanti',
   'puoGestireDominiEmail', 'puoGestireManuali', 'puoVedereRegistroAttivita', 'puoResettareDati',
-  'puoAssegnarePermessiRuoliPersonalizzati',
+  'puoAssegnarePermessiRuoliPersonalizzati', 'puoVedereProfili', 'puoEsportareUtentiPrenotazioni',
 ]) {
   test(`${chiave}: app e regole hanno gli stessi ruoli`, () => {
     const attesi = permessi.RUOLI_TUTTI.filter((r) => righe[chiave](r)).sort();
@@ -30,6 +30,22 @@ for (const chiave of [
     trovate.forEach((lista) => assert.deepEqual(lista, attesi));
   });
 }
+
+test('elenco utenti: app e regole usano gli stessi permessi', () => {
+  const corpo = /function leggeUtenti\(\) \{([\s\S]*?)\n    \}/.exec(regole)![1]
+    .replace('gestioneUtenti()', "'puoGestireUtenti'").replace('gestioneBlocchi()', "'puoGestireBlocchi'").replace('modificaProfili()', "'puoModificareProfili'");
+  const nelleRegole = [...new Set([...corpo.matchAll(/'(puo\w+)'/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(nelleRegole, Object.keys(permessi.PERMESSI_ELENCO_UTENTI).sort());
+});
+
+test('elenco utenti: chi vede cosa', () => {
+  const vede = (role: string, permessiSovrascritti?: any) => permessi.utentiVisibili({ role, permessiSovrascritti });
+  for (const r of ['utente', 'studente', 'insegnante', 'TEVT', 'segreteriaTevt', 'manutentore']) assert.equal(vede(r), 'nessuno', r);
+  for (const r of ['gestore', 'economo', ...permessi.RUOLI_TIPO_SEGRETERIA]) assert.equal(vede(r), 'tutti', r);
+  for (const r of ['assistenteAulaStudioIpi', 'assistenteAulaStudioMedie']) assert.equal(vede(r), 'insegnanti', r);
+  assert.equal(vede('studente', { puoVedereProfili: true }), 'tutti');
+  assert.equal(vede('TEVT', { puoGestireAulaStudio: true }), 'insegnanti');
+});
 
 test('la funzione che elimina gli utenti usa gli stessi ruoli', () => {
   const api = readFileSync('api/delete-user.js', 'utf8');

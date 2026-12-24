@@ -76,6 +76,21 @@ export const puoGestireManuali = (ruolo) => ruolo === 'gestore';
 // pulsante solo la guida interattiva, non i manuali amministrativi.
 export const puoVedereManualiAmministrativi = (ruolo) => ruolo === 'gestore' || ruolo === 'economo' || RUOLI_TIPO_SEGRETERIA.includes(ruolo);
 
+// Quali altri utenti può leggere una persona. Stesse condizioni di `leggeUtenti` in firestore.rules.
+// 'insegnanti': solo loro, per assegnare i turni di Aula Studio.
+export const PERMESSI_ELENCO_UTENTI: Record<string, (ruolo: any) => boolean> = {
+  puoGestireUtenti, puoGestireBlocchi: puoGestireUtenti, puoVedereProfili, puoModificareProfili,
+  puoEsportareUtentiPrenotazioni, puoConfermareInsegnanti, puoAssegnarePermessiRuoliPersonalizzati,
+};
+export const utentiVisibili = (utente: any): 'tutti' | 'insegnanti' | 'nessuno' => {
+  const ha = (chiave: string, perRuolo: (ruolo: any) => boolean) => {
+    const scelta = utente?.permessiSovrascritti?.[chiave];
+    return scelta === undefined || scelta === null ? perRuolo(utente?.role) : scelta === true;
+  };
+  if (Object.entries(PERMESSI_ELENCO_UTENTI).some(([chiave, perRuolo]) => ha(chiave, perRuolo))) return 'tutti';
+  return ha('puoGestireAulaStudio', puoGestireAulaStudio) ? 'insegnanti' : 'nessuno';
+};
+
 // Configurazione righe della tabella permessi (Impostazioni Avanzate).
 // Ogni riga rappresenta un singolo permesso, raggruppato per categoria.
 export const RIGHE_TABELLA_PERMESSI = [

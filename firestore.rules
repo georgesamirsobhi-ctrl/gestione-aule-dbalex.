@@ -86,6 +86,16 @@ service cloud.firestore {
                                 'presideIpi', 'vicePresideIpi'], 'puoModificareProfili');
     }
 
+    // Chi vede l'elenco degli utenti: solo chi li gestisce. Un permesso che manca al ruolo può
+    // essere dato al singolo utente. Stesse condizioni di `utentiVisibili` (src/utils/permessi.ts).
+    function leggeUtenti() {
+      return gestioneUtenti() || gestioneBlocchi() || modificaProfili()
+        || permessoEffettivo(ruoliUfficio(), 'puoVedereProfili')
+        || permessoEffettivo(ruoliUfficio(), 'puoEsportareUtentiPrenotazioni')
+        || permessoEffettivo(['gestore', 'segreteria', 'segreteriaSBase'], 'puoConfermareInsegnanti')
+        || permessoEffettivo(['gestore'], 'puoAssegnarePermessiRuoliPersonalizzati');
+    }
+
     function approvatori() {
       return ruoloOPermesso(['gestore', 'economo', 'TEVT', 'segreteriaTevt', 'segreteria', 'segreteriaSBase',
                              'presideIpi', 'vicePresideIpi', 'presideAbm', 'oratorio'], 'puoApprovarePrenotazioni');
@@ -185,9 +195,12 @@ service cloud.firestore {
     }
 
     match /users/{uid} {
-      // Molte funzioni (notifiche ai responsabili, liste insegnanti...) leggono gli altri utenti.
-      // Il proprio profilo si legge sempre (serve prima della verifica email).
-      allow read: if membro() || (autenticato() && request.auth.uid == uid);
+      // Il proprio profilo si legge sempre (serve prima della verifica email). Gli altri li legge
+      // solo chi gestisce gli utenti; chi gestisce Aula Studio vede gli insegnanti (turni).
+      // Gli avvisi agli altri utenti partono dal server (api/notifica.js).
+      allow read: if autenticato() && request.auth.uid == uid;
+      allow read: if membro() && leggeUtenti();
+      allow read: if resource.data.role == 'insegnante' && aulaStudioStaff();
 
       // Registrazione: il nuovo utente crea il proprio documento solo come
       // 'utente' e senza privilegi. Lo staff crea gli utenti da "Aggiungi utente".
@@ -312,7 +325,8 @@ service cloud.firestore {
     // ------------------------------------------------------------------
 
     match /notifiche/{id} {
-      allow create: if membro()
+      // Le crea il server. Resta aperto a chi gestisce gli utenti per i telefoni con la versione precedente.
+      allow create: if membro() && leggeUtenti()
         && request.resource.data.utenteId is string
         && request.resource.data.letta == false
         && request.resource.data.titolo is string && request.resource.data.titolo.size() <= 500

@@ -4,10 +4,13 @@ import { browserLocalPersistence, browserSessionPersistence, connectAuthEmulator
 import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore';
 import { Platform } from 'react-native';
 
+// Prove in locale: emulatori e un progetto finto, così i dati veri non sono mai raggiungibili.
+const inProva = __DEV__ && process.env.EXPO_PUBLIC_EMULATORI === '1';
+
 const firebaseConfig = {
   apiKey: "AIzaSyBTjvQ8OqyTcMOM1hyhxWmav7M8rj1AR7g",
   authDomain: "gestione-aule-f9286.firebaseapp.com",
-  projectId: "gestione-aule-f9286",
+  projectId: inProva ? 'demo-gestione-aule' : 'gestione-aule-f9286',
   storageBucket: "gestione-aule-f9286.firebasestorage.app",
   messagingSenderId: "276495707416",
   appId: "1:276495707416:web:301f6072f1c4347bbf426d"
@@ -64,7 +67,7 @@ export { auth };
 export const db = getFirestore(app);
 
 // Prove in locale con dati finti: `npm run emulatori` e EXPO_PUBLIC_EMULATORI=1. Mai attivo nelle versioni pubblicate.
-if (__DEV__ && process.env.EXPO_PUBLIC_EMULATORI === '1' && !globalThis.__emulatoriCollegati) {
+if (inProva && !globalThis.__emulatoriCollegati) {
   globalThis.__emulatoriCollegati = true;
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   connectFirestoreEmulator(db, '127.0.0.1', 8085);

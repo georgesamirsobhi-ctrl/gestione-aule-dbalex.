@@ -10,12 +10,15 @@
 //   Header:  Authorization: Bearer <idToken dell'utente che chiede la cancellazione>
 //   Body:    { "targetUid": "<uid dell'utente da eliminare>" }
 
-const admin = require('firebase-admin');
+const { initializeApp, getApps, cert } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { getFirestore } = require('firebase-admin/firestore');
 
-if (!admin.apps.length) {
-  admin.initializeApp({
-    credential: admin.credential.cert({
-      projectId: process.env.FIREBASE_PROJECT_ID,
+if (!getApps().length) {
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  initializeApp(process.env.FIRESTORE_EMULATOR_HOST ? { projectId } : {
+    credential: cert({
+      projectId,
       clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
       // Su Vercel gli "a capo" della chiave privata arrivano spesso come
       // sequenze letterali "\n": qui vengono rimessi a posto.
@@ -65,7 +68,7 @@ module.exports = async (req, res) => {
     }
 
     // Verifica che il token sia valido e recente: dimostra chi sta chiamando.
-    const decoded = await admin.auth().verifyIdToken(idToken, true);
+    const decoded = await getAuth().verifyIdToken(idToken, true);
     const callerUid = decoded.uid;
 
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
@@ -79,7 +82,7 @@ module.exports = async (req, res) => {
       return;
     }
 
-    const db = admin.firestore();
+    const db = getFirestore();
 
     // Chi chiama ha davvero il permesso di gestire gli utenti?
     const callerSnap = await db.collection('users').doc(callerUid).get();
@@ -112,7 +115,7 @@ module.exports = async (req, res) => {
     await db.collection('users').doc(targetUid).delete().catch(() => {});
 
     try {
-      await admin.auth().deleteUser(targetUid);
+      await getAuth().deleteUser(targetUid);
     } catch (e) {
       if (e && e.code === 'auth/user-not-found') {
         // L'account Authentication non esisteva già più: va bene comunque,
