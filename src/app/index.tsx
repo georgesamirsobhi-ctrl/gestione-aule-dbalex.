@@ -59,6 +59,7 @@ import { salvaProfiloAulaStudio, useAulaStudioPrenotazioniAttive, salvaAulaStudi
 import ConfigWizard from '@/components/config-wizard/config-wizard';
 import { BarraAggiornamentiApp, EditorVersioneApk } from '@/components/aggiornamenti-app';
 import { CalendarioMese } from '@/components/calendario-mese';
+import { PaginaCalendario } from '@/components/pagina-calendario';
 import { HomeRiepilogo } from '@/components/home-riepilogo';
 import { RiquadroInstallaApp, StrisciaIphone } from '@/components/installa-app';
 import { fasceOrarieAuleComeStringhe, useFasceOrarieAule } from '@/components/config-wizard/config-wizard-fasce-aule-data';
@@ -3714,11 +3715,14 @@ export default function App() {
           CONTENUTO PRINCIPALE (con watermark)
           ========================================================== */}
       <View style={{ flex: 1 }}>
-        <Image
-          source={LOGO_WATERMARK}
-          style={[styles.contentWatermark, { width: watermarkSize, height: watermarkSize, right: watermarkOffset, bottom: watermarkOffsetY, pointerEvents: 'none' }] as any}
-          resizeMode="contain"
-        />
+        {/* Il logo sporge dal bordo: tagliato qui, altrimenti allunga la pagina e la fa muovere. */}
+        <View style={[StyleSheet.absoluteFill, { overflow: 'hidden', pointerEvents: 'none' }]}>
+          <Image
+            source={LOGO_WATERMARK}
+            style={[styles.contentWatermark, { width: watermarkSize, height: watermarkSize, right: watermarkOffset, bottom: watermarkOffsetY, pointerEvents: 'none' }] as any}
+            resizeMode="contain"
+          />
+        </View>
 
         {/* ------ VISTA HOME (sezioni) ------ */}
         {vistaAttiva === 'home' && !sezioneSelezionata && (
@@ -3859,8 +3863,8 @@ export default function App() {
           const prenotazioniDelGiornoSelezionato = giornoCalendarioSelezionato ? prenotazioniGiorno(giornoCalendarioSelezionato) : [];
 
           return (
-            <ScrollView contentContainerStyle={styles.bodyContent}>
-              <Text style={[styles.sectionHeaderTitle, { marginBottom: 24 }]}>{t('calendarioPubblico', lang)}</Text>
+            <PaginaCalendario stile={styles.bodyContent}>{(misure) => (<>
+              <Text style={[styles.sectionHeaderTitle, { marginBottom: 12 }]}>{t('calendarioPubblico', lang)}</Text>
 
               <TouchableOpacity accessibilityRole="button" style={styles.dropdownTrigger} onPress={() => setFiltroMeseCalendarioDropdownAperto(true)}>
                 <Text style={styles.dropdownTriggerText}>{formattaMeseAnno(selezioneAttiva, lang)}</Text>
@@ -3887,7 +3891,7 @@ export default function App() {
                 <Text style={styles.infoTextSmall}>{lang === 'ar' ? 'يوم به حجوزات (العدد)' : 'Giorno con prenotazioni (quante)'}</Text>
               </View>
 
-              <CalendarioMese
+              <CalendarioMese misure={misure}
                 annoMese={selezioneAttiva}
                 lang={lang as any}
                 colors={colors as any}
@@ -3933,7 +3937,7 @@ export default function App() {
                   </View>
                 </View>
               </Modal>
-            </ScrollView>
+            </>)}</PaginaCalendario>
           );
         })()}
 
@@ -4325,8 +4329,8 @@ export default function App() {
           const prenotazioniDelGiornoGestione = giornoGestioneSelezionato ? prenotazioniGiornoGestione(giornoGestioneSelezionato) : [];
 
           return (
-            <ScrollView contentContainerStyle={styles.bodyContent}>
-              <Text style={[styles.sectionHeaderTitle, { marginBottom: 16 }]}>{t('navGestione', lang)}</Text>
+            <PaginaCalendario stile={styles.bodyContent}>{(misure) => (<>
+              <Text style={[styles.sectionHeaderTitle, { marginBottom: 12 }]}>{t('navGestione', lang)}</Text>
 
               {gestioneVistaSpeciali ? (
                 <Pressable style={{ flex: 1 }} onPress={() => setGestioneVistaSpeciali(false)}>
@@ -4410,7 +4414,7 @@ export default function App() {
                     <Text style={styles.infoTextSmall}>{t('legendaInAttesa', lang)}</Text>
                   </View>
 
-                  <CalendarioMese
+                  <CalendarioMese misure={misure}
                     annoMese={selezioneAttiva}
                     lang={lang as any}
                     colors={colors as any}
@@ -4528,7 +4532,7 @@ export default function App() {
                   </View>
                 </View>
               </Modal>
-            </ScrollView>
+            </>)}</PaginaCalendario>
           );
         })() : <AccessoNegato />)}
 
