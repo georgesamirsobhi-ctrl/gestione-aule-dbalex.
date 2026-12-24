@@ -18,9 +18,20 @@ import {
   query,
   runTransaction,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 
 export const COLLEZIONE_SLOT = 'prenotazioniSlot';
+
+/**
+ * Orari occupati, leggibili da tutti: stesso id della prenotazione ma senza nomi, email né motivo.
+ * I dati completi (collezione "prenotazioni") li legge solo chi gestisce e chi ha prenotato.
+ */
+export const COLLEZIONE_OCCUPAZIONE = 'occupazione';
+const occupazioneDa = (p: any) => ({
+  aulaId: p.aulaId ?? null, aulaNome: p.aulaNome ?? null, sezione: p.sezione ?? null, data: p.data, fasce: p.fasce ?? [], stato: p.stato,
+});
+const uguali = (a: any, b: any) => (Object.keys(occupazioneDa(a)) as string[]).every((k) => JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null));
 
 /** Da 'HH:MM-HH:MM' ai minuti [inizio, fine]. null se il formato è diverso. */
 function minutiFascia(fascia: string): [number, number] | null {
@@ -45,9 +56,9 @@ export function fasceSovrapposte(a: string[] | undefined, b: string[] | undefine
 export const idSlot = (aulaId: string, data: string, fascia: string) =>
   `${aulaId}__${data}__${fascia}`.replace(/\//g, '_');
 
-async function prenotazioniDelGiorno(db: Firestore, aulaId: string, data: string) {
+async function prenotazioniDelGiorno(db: Firestore, collezione: string, aulaId: string, data: string) {
   const snap = await getDocsFromServer(
-    query(collection(db, 'prenotazioni'), where('aulaId', '==', aulaId), where('data', '==', data))
+    query(collection(db, collezione), where('aulaId', '==', aulaId), where('data', '==', data))
   );
   return snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
 }
@@ -57,7 +68,7 @@ export async function creaPrenotazioneAula(
   db: Firestore,
   dati: { aulaId: string; data: string; fasce: string[]; [campo: string]: any }
 ): Promise<string | null> {
-  const esistenti = await prenotazioniDelGiorno(db, dati.aulaId, dati.data);
+  const esistenti = await prenotazioniDelGiorno(db, COLLEZIONE_OCCUPAZIONE, dati.aulaId, dati.data);
   if (esistenti.some((p) => p.stato !== 'Rifiutata' && fasceSovrapposte(p.fasce, dati.fasce))) return null;
 
   const nuovaRef = doc(collection(db, 'prenotazioni'));
@@ -66,13 +77,14 @@ export async function creaPrenotazioneAula(
     // Prima tutte le letture, poi le scritture (richiesto da Firestore).
     const slot = await Promise.all(slotRefs.map((r) => tx.get(r)));
     const ids = [...new Set(slot.filter((s) => s.exists()).map((s) => (s.data() as any).prenotazioneId as string))];
-    const occupanti = await Promise.all(ids.map((id) => tx.get(doc(db, 'prenotazioni', id))));
+    const occupanti = await Promise.all(ids.map((id) => tx.get(doc(db, COLLEZIONE_OCCUPAZIONE, id))));
     const occupata = occupanti.some((s) => {
       const p = s.data() as any;
       return s.exists() && p.stato !== 'Rifiutata' && p.data === dati.data && p.aulaId === dati.aulaId && fasceSovrapposte(p.fasce, dati.fasce);
     });
     if (occupata) return null;
     tx.set(nuovaRef, dati);
+    tx.set(doc(db, COLLEZIONE_OCCUPAZIONE, nuovaRef.id), occupazioneDa(dati));
     slotRefs.forEach((r) => tx.set(r, { prenotazioneId: nuovaRef.id }));
     return nuovaRef.id;
   });
@@ -87,7 +99,7 @@ export async function decidiPrenotazione(
   nuovoStato: 'Approvata' | 'Rifiutata'
 ): Promise<EsitoDecisione> {
   if (nuovoStato === 'Approvata' && prenotazione.aulaId) {
-    const altre = await prenotazioniDelGiorno(db, prenotazione.aulaId, prenotazione.data);
+    const altre = await prenotazioniDelGiorno(db, 'prenotazioni', prenotazione.aulaId, prenotazione.data);
     if (altre.some((p) => p.id !== prenotazione.id && p.stato === 'Approvata' && fasceSovrapposte(p.fasce, prenotazione.fasce))) {
       return 'conflitto';
     }
@@ -98,6 +110,61 @@ export async function decidiPrenotazione(
     if (!snap.exists()) return 'non_trovata';
     if ((snap.data() as any).stato !== 'In attesa') return 'gia_decisa';
     tx.update(ref, { stato: nuovoStato });
+    tx.set(doc(db, COLLEZIONE_OCCUPAZIONE, ref.id), occupazioneDa({ ...snap.data(), stato: nuovoStato }));
     return 'ok';
   });
+}
+
+/**
+ * Elimina prenotazioni e orari occupati insieme. Chi non gestisce può eliminare solo le proprie, a gruppi
+ * piccoli: le regole controllano ogni prenotazione e possono leggere al massimo 20 documenti per volta.
+ */
+export async function eliminaPrenotazioni(db: Firestore, ids: string[], gestisce: boolean): Promise<void> {
+  const passo = gestisce ? 200 : 8;
+  for (let i = 0; i < ids.length; i += passo) {
+    const gruppo = writeBatch(db);
+    ids.slice(i, i + passo).forEach((id) => {
+      gruppo.delete(doc(db, 'prenotazioni', id));
+      gruppo.delete(doc(db, COLLEZIONE_OCCUPAZIONE, id));
+    });
+    await gruppo.commit();
+  }
+}
+
+/** Blocchi di un'aula decisi da chi la gestisce (un documento per giorno). */
+export async function creaBlocchiAula(db: Firestore, blocchi: any[]): Promise<void> {
+  for (let i = 0; i < blocchi.length; i += 200) {
+    const gruppo = writeBatch(db);
+    blocchi.slice(i, i + 200).forEach((b) => {
+      const ref = doc(collection(db, 'prenotazioni'));
+      gruppo.set(ref, b);
+      gruppo.set(doc(db, COLLEZIONE_OCCUPAZIONE, ref.id), occupazioneDa(b));
+    });
+    await gruppo.commit();
+  }
+}
+
+/**
+ * Corregge gli orari occupati da oggi in poi se non corrispondono alle prenotazioni (es. un telefono con la
+ * versione precedente). Lo fa l'app di chi gestisce, all'apertura. Le prenotazioni non vengono toccate.
+ */
+export async function allineaOccupazione(db: Firestore, dal: string): Promise<number> {
+  const leggi = async (nome: string) =>
+    new Map((await getDocsFromServer(query(collection(db, nome), where('data', '>=', dal)))).docs.map((d) => [d.id, d.data() as any]));
+  const [vere, occupate] = await Promise.all([leggi('prenotazioni'), leggi(COLLEZIONE_OCCUPAZIONE)]);
+  const daVedere = [...new Set([...vere.keys(), ...occupate.keys()])].filter((id) => {
+    const p = vere.get(id);
+    const o = occupate.get(id);
+    return !p || !o || !uguali(p, o);
+  });
+  for (const id of daVedere) {
+    // Riletto in transazione: nel frattempo la prenotazione può essere cambiata.
+    await runTransaction(db, async (tx) => {
+      const p = await tx.get(doc(db, 'prenotazioni', id));
+      const ref = doc(db, COLLEZIONE_OCCUPAZIONE, id);
+      if (p.exists()) tx.set(ref, occupazioneDa(p.data()));
+      else tx.delete(ref);
+    });
+  }
+  return daVedere.length;
 }

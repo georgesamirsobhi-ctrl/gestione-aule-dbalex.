@@ -65,7 +65,9 @@ import { fasceOrarieAuleComeStringhe, useFasceOrarieAule } from '@/components/co
 import { useRegolePrenotazioneAule } from '@/components/config-wizard/config-wizard-regole-prenotazione-data';
 import { numArabo, dataArabo } from '@/utils/numeri-arabo';
 import { avvisaErrore, mostraAlert } from '@/utils/avvisi';
-import { creaPrenotazioneAula, decidiPrenotazione, fasceSovrapposte } from '@/utils/prenotazioni-aule';
+import {
+  allineaOccupazione, COLLEZIONE_OCCUPAZIONE, creaBlocchiAula, creaPrenotazioneAula, decidiPrenotazione, eliminaPrenotazioni, fasceSovrapposte,
+} from '@/utils/prenotazioni-aule';
 import {
   t,
 } from '@/i18n/testi';
@@ -114,6 +116,8 @@ import {
   puoVedereProfili,
   puoVedereRegistroAttivita,
   utentiVisibili,
+  vedeDatiPrenotazioni,
+  vedeDatiSegnalazioni,
 } from '@/utils/permessi';
 import { traduciNomeClasseAr } from '@/utils/nomi-classi';
 import {
@@ -133,6 +137,14 @@ function separaNomeCognomeAulaStudio(nomeCompleto) {
   if (parti.length <= 1) return { nome: parti[0] || '', cognome: '' };
   return { nome: parti.slice(0, -1).join(' '), cognome: parti[parti.length - 1] };
 }
+
+const haPermesso = (utente, permessoKey, defaultValueFn) => {
+  if (!utente) return false;
+  if (utente.permessiSovrascritti && utente.permessiSovrascritti[permessoKey] !== undefined) {
+    return utente.permessiSovrascritti[permessoKey];
+  }
+  return defaultValueFn(utente.role);
+};
 
 // MODIFICATO: endpoint della funzione serverless (Vercel) che cancella
 // DEFINITIVAMENTE un utente (Firebase Authentication + Firestore).
@@ -441,7 +453,14 @@ export default function App() {
   const [erroreDati, setErroreDati] = useState(false); // true se il database non sta inviando aggiornamenti
   const [invioPrenotazione, setInvioPrenotazione] = useState(false); // true mentre si salva
   const invioInCorso = useRef(false); // blocca subito il doppio tocco: lo stato si aggiorna solo al disegno successivo
-  const [prenotazioni, setPrenotazioni] = useState<any[]>([]);
+  // Chi gestisce riceve tutte le prenotazioni complete; gli altri le proprie più gli orari occupati, senza nomi.
+  const [prenotazioniLette, setPrenotazioniLette] = useState<any[]>([]);
+  const [occupazione, setOccupazione] = useState<any[]>([]);
+  const prenotazioni = useMemo(() => {
+    if (occupazione.length === 0) return prenotazioniLette;
+    const lette = new Set(prenotazioniLette.map((p) => p.id));
+    return [...prenotazioniLette, ...occupazione.filter((o) => !lette.has(o.id))];
+  }, [prenotazioniLette, occupazione]);
   const [dominiLista, setDominiLista] = useState<any[]>([]);
   const [classiLista, setClassiLista] = useState<any[]>([]);
   // Il proprio profilo, sempre aggiornato. Gli altri utenti li riceve solo chi li gestisce (vedi firestore.rules).
@@ -1087,7 +1106,8 @@ export default function App() {
     setUser(null);
     setUtentiLista([]);
     setMioProfilo(null);
-    setPrenotazioni([]);
+    setPrenotazioniLette([]);
+    setOccupazione([]);
     setManutenzioneLista([]);
     setNotificheLista([]);
     setErroreDati(false);
@@ -1291,9 +1311,10 @@ export default function App() {
   };
 
   const datiAttivi = !!user && !emailNonVerificata && !profiloDaCompletare;
+  const profiloPronto = datiAttivi && mioProfilo?.id === user?.uid;
   // Chi gestisce vede anche l'ultimo anno; agli altri bastano le prenotazioni dal mese in corso.
-  const vedeArchivioPrenotazioni = puoApprovarePrenotazioni(userRole) || puoGestireAule(userRole)
-    || Object.values(mioProfilo?.permessiSovrascritti || {}).some((v) => v === true);
+  const gestisceDatiPrenotazioni = profiloPronto && vedeDatiPrenotazioni(mioProfilo);
+  const gestisceDatiSegnalazioni = profiloPronto && vedeDatiSegnalazioni(mioProfilo);
 
   // Dati sempre aggiornati: si scaricano una volta, poi il database invia solo le modifiche.
   // (Prima ogni cambio di pagina riscaricava tutto.)
@@ -1335,7 +1356,6 @@ export default function App() {
           daSalvare.forEach((x) => updateDoc(doc(db, 'sezioni', x.id), { chiave: x.chiave }).catch((e) => console.warn('Chiave sezione non salvata:', e)));
         }
       }),
-      ascolta(collection(db, 'manutenzione'), setManutenzioneLista),
       ascolta(query(collection(db, 'notifiche'), where('utenteId', '==', user.uid)), (l) =>
         setNotificheLista(l.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')))),
     ];
@@ -1356,14 +1376,32 @@ export default function App() {
   }, [datiAttivi, user?.uid, elencoUtentiVisibile]);
 
   useEffect(() => {
-    if (!datiAttivi) return;
+    if (!profiloPronto) return;
     const oggi = new Date();
-    const dal = vedeArchivioPrenotazioni
-      ? dataLocale(new Date(oggi.getFullYear() - 1, oggi.getMonth(), 1))
-      : dataLocale(new Date(oggi.getFullYear(), oggi.getMonth(), 1));
-    return ascolta(query(collection(db, 'prenotazioni'), where('data', '>=', dal)), setPrenotazioni);
+    if (gestisceDatiPrenotazioni) {
+      setOccupazione([]);
+      return ascolta(query(collection(db, 'prenotazioni'), where('data', '>=', dataLocale(new Date(oggi.getFullYear() - 1, oggi.getMonth(), 1)))), setPrenotazioniLette);
+    }
+    const dal = dataLocale(new Date(oggi.getFullYear(), oggi.getMonth(), 1));
+    const chiusure = [
+      ascolta(query(collection(db, 'prenotazioni'), where('utenteEmail', '==', user.email)), (l) => setPrenotazioniLette(l.filter((p) => p.data >= dal))),
+      ascolta(query(collection(db, COLLEZIONE_OCCUPAZIONE), where('data', '>=', dal)), setOccupazione),
+    ];
+    return () => chiusure.forEach((chiudi) => chiudi());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [datiAttivi, user?.uid, vedeArchivioPrenotazioni]);
+  }, [profiloPronto, user?.uid, gestisceDatiPrenotazioni]);
+
+  useEffect(() => {
+    if (!profiloPronto) return;
+    const tutte = collection(db, 'manutenzione');
+    return ascolta(gestisceDatiSegnalazioni ? tutte : query(tutte, where('utenteEmail', '==', user.email)), setManutenzioneLista);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profiloPronto, user?.uid, gestisceDatiSegnalazioni]);
+
+  const gestisceOccupazione = profiloPronto && (haPermesso(mioProfilo, 'puoApprovarePrenotazioni', puoApprovarePrenotazioni) || haPermesso(mioProfilo, 'puoGestireAule', puoGestireAule));
+  useEffect(() => {
+    if (gestisceOccupazione) allineaOccupazione(db, dataLocale()).catch((e) => console.warn('Orari occupati non allineati:', e));
+  }, [gestisceOccupazione]);
 
   // Ruolo cambiato o account bloccato mentre l'app è aperta: vale subito, senza rientrare.
   useEffect(() => {
@@ -1873,7 +1911,7 @@ export default function App() {
   const eliminaPrenotazione = async (id) => {
     const eseguiCancellazione = async () => {
       try {
-        await deleteDoc(doc(db, 'prenotazioni', id));
+        await eliminaPrenotazioni(db, [id], gestisceOccupazione);
         mostraAlert('', t('cancellata', lang));
       } catch (e) {
         avvisaErrore('Errore', e, lang);
@@ -1891,7 +1929,7 @@ export default function App() {
     if (daEliminare.length === 0) return;
     const eseguiCancellazione = async () => {
       try {
-        await eliminaDocumenti('prenotazioni', daEliminare.map((p) => p.id));
+        await eliminaPrenotazioni(db, daEliminare.map((p) => p.id), gestisceOccupazione);
         mostraAlert('', t('cancellata', lang));
       } catch (e) {
         avvisaErrore('Errore', e, lang);
@@ -2117,10 +2155,7 @@ export default function App() {
     const gruppoBlocco = `blocco_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
     try {
-      let gruppo = writeBatch(db);
-      for (let i = 0; i < giorni.length; i++) {
-        const dataGiorno = giorni[i];
-        gruppo.set(doc(collection(db, 'prenotazioni')), {
+      await creaBlocchiAula(db, giorni.map((dataGiorno) => ({
           aulaId: aulaDaBloccare.id,
           aulaNome: aulaDaBloccare.nome,
           sezione: aulaDaBloccare.sezione,
@@ -2134,13 +2169,7 @@ export default function App() {
           stato: 'Approvata',
           bloccoGestore: true,
           gruppoRipetizione: gruppoBlocco
-        });
-        if ((i + 1) % 400 === 0) {
-          await gruppo.commit();
-          gruppo = writeBatch(db);
-        }
-      }
-      await gruppo.commit();
+        })));
       chiudiBloccaAula();
       mostraAlert('', t('bloccoCreato', lang, giorni.length));
     } catch (e) {
@@ -2475,7 +2504,7 @@ export default function App() {
     const effettuaReset = async () => {
       try {
         const daEliminare = await leggiPrenotazioniPeriodo(resetModalita === 'mensile' ? resetMeseSelezionato : resetAnnoSelezionato);
-        await eliminaDocumenti('prenotazioni', daEliminare.map((p) => p.id));
+        await eliminaPrenotazioni(db, daEliminare.map((p) => p.id), true);
         mostraAlert('', t('resetCompletato', lang));
       } catch (e) {
         console.error('Errore durante il reset:', e);
@@ -2962,13 +2991,6 @@ export default function App() {
   const isManutentore = userRole === 'manutentore';
 
   // PERMESSI CON SOVRASCRITTURE
-  const haPermesso = (utente, permessoKey, defaultValueFn) => {
-    if (!utente) return false;
-    if (utente.permessiSovrascritti && utente.permessiSovrascritti[permessoKey] !== undefined) {
-      return utente.permessiSovrascritti[permessoKey];
-    }
-    return defaultValueFn(utente.role);
-  };
 
   const currentUserData = (mioProfilo?.id === user?.uid && mioProfilo) || { 
     role: userRole, 

@@ -22,6 +22,7 @@ for (const chiave of [
   'puoGestireClassi', 'puoGestireManutenzione', 'puoGestireAulaStudio', 'puoConfermareInsegnanti',
   'puoGestireDominiEmail', 'puoGestireManuali', 'puoVedereRegistroAttivita', 'puoResettareDati',
   'puoAssegnarePermessiRuoliPersonalizzati', 'puoVedereProfili', 'puoEsportareUtentiPrenotazioni',
+  'puoEsportarePrenotazioniSegnalazioni',
 ]) {
   test(`${chiave}: app e regole hanno gli stessi ruoli`, () => {
     const attesi = permessi.RUOLI_TUTTI.filter((r) => righe[chiave](r)).sort();
@@ -36,6 +37,18 @@ test('elenco utenti: app e regole usano gli stessi permessi', () => {
     .replace('gestioneUtenti()', "'puoGestireUtenti'").replace('gestioneBlocchi()', "'puoGestireBlocchi'").replace('modificaProfili()', "'puoModificareProfili'");
   const nelleRegole = [...new Set([...corpo.matchAll(/'(puo\w+)'/g)].map((m) => m[1]))].sort();
   assert.deepEqual(nelleRegole, Object.keys(permessi.PERMESSI_ELENCO_UTENTI).sort());
+});
+
+test('dati di prenotazioni e segnalazioni: app e regole usano gli stessi permessi', () => {
+  const chiavi = (nome: string) => {
+    const corpo = new RegExp(`function ${nome}\\(\\) \\{([\\s\\S]*?)\\n    \\}`).exec(regole)![1]
+      .replace('approvatori()', "'puoApprovarePrenotazioni'").replace('strutturaStaff()', "'puoGestireAule'").replace('manutenzioneStaff()', "'puoGestireManutenzione'");
+    return [...new Set([...corpo.matchAll(/'(puo\w+)'/g)].map((m) => m[1]))].sort();
+  };
+  assert.deepEqual(chiavi('leggePrenotazioni'), Object.keys(permessi.PERMESSI_DATI_PRENOTAZIONI).sort());
+  assert.deepEqual(chiavi('leggeSegnalazioni'), Object.keys(permessi.PERMESSI_DATI_SEGNALAZIONI).sort());
+  for (const role of ['utente', 'studente', 'insegnante', 'manutentore', 'assistenteAulaStudioIpi']) assert.equal(permessi.vedeDatiPrenotazioni({ role }), false, role);
+  for (const role of ['studente', 'insegnante', 'TEVT', 'segreteria']) assert.equal(permessi.vedeDatiSegnalazioni({ role }), false, role);
 });
 
 test('elenco utenti: chi vede cosa', () => {

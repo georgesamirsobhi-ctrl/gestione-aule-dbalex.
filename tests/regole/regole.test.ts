@@ -8,7 +8,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import {
   cancellaPrenotazioneAulaStudio, contaPalliniSemestre, creaPrenotazioneAulaStudio, ottieniBloccoAttivo, promuoviListaAttesaAula,
 } from '../../src/components/aula-studio/aula-studio-data';
-import { creaPrenotazioneAula, decidiPrenotazione } from '../../src/utils/prenotazioni-aule';
+import { allineaOccupazione, creaBlocchiAula, creaPrenotazioneAula, decidiPrenotazione, eliminaPrenotazioni } from '../../src/utils/prenotazioni-aule';
 
 let env: RulesTestEnvironment;
 const UTENTI: Record<string, any> = {
@@ -51,7 +51,7 @@ const pren = (u: string, extra = {}) => ({ aulaId: 'a1', aulaNome: 'A', data: '2
 const studente = (u: string, chiave: string) => ({ nome: u, cognome: '', numero: '1', classe: 'c', chiaveStudente: chiave, utenteUid: u, utenteEmail: mail(u) });
 
 test('un estraneo non legge i dati della scuola', async () => {
-  for (const c of ['prenotazioni', 'manutenzione', 'aulaStudioPrenotazioni']) {
+  for (const c of ['occupazione', 'aulaStudioPrenotazioni']) {
     await assertFails(getDocs(collection(come('estraneo'), c)));
     await assertFails(getDocs(collection(come('stu', false), c)));
     await assertFails(getDocs(collection(come('bloc'), c)));
@@ -160,9 +160,75 @@ test('la fascia torna libera se la prenotazione è rifiutata o cancellata', asyn
   assert.equal(await decidiPrenotazione(come('seg'), { ...pren('stu'), id: id! }, 'Rifiutata'), 'ok');
   const id2 = await creaPrenotazioneAula(come('stu2'), pren('stu2'));
   assert.ok(id2);
-  await assertSucceeds(deleteDoc(doc(come('stu2'), 'prenotazioni', id2!)));
+  await assertFails(eliminaPrenotazioni(come('stu'), [id2!], false));
+  await assertSucceeds(eliminaPrenotazioni(come('stu2'), [id2!], false));
   const giornata = Array.from({ length: 14 }, (_, i) => `${String(8 + i).padStart(2, '0')}:00-${String(9 + i).padStart(2, '0')}:00`);
   assert.ok(await creaPrenotazioneAula(come('ins'), pren('ins', { fasce: giornata })));
+});
+
+const tutti = (u: string, c: string) => getDocs(collection(come(u), c));
+const proprie = async (u: string, c: string) => (await getDocs(query(collection(come(u), c), where('utenteEmail', '==', mail(u))))).size;
+
+test('nome ed email di chi prenota: solo a chi gestisce e al diretto interessato', async () => {
+  const id = (await creaPrenotazioneAula(come('stu'), pren('stu', { utenteNome: 'Mario', motivo: 'privato', partecipanti: ['Luca'], sezione: 'S' })))!;
+  for (const u of ['stu2', 'ins', 'man', 'ass', 'creato']) {
+    await assertFails(tutti(u, 'prenotazioni'));
+    await assertFails(getDoc(doc(come(u), 'prenotazioni', id)));
+    await assertFails(getDocs(query(collection(come(u), 'prenotazioni'), where('aulaId', '==', 'a1'), where('data', '==', '2027-01-11'))));
+    const viste = (await tutti(u, 'occupazione')).docs.map((d: any) => d.data());
+    assert.deepEqual(viste, [{ aulaId: 'a1', aulaNome: 'A', sezione: 'S', data: '2027-01-11', fasce: ['08:00-09:00'], stato: 'In attesa' }]);
+  }
+  for (const u of ['dir', 'eco', 'seg', 'tevt', 'pre']) assert.equal((await tutti(u, 'prenotazioni')).size, 1);
+  assert.equal(await proprie('stu', 'prenotazioni'), 1);
+  assert.equal(await proprie('ins', 'prenotazioni'), 0);
+});
+
+test('nome ed email di chi segnala un guasto: solo alla manutenzione e al diretto interessato', async () => {
+  await addDoc(collection(come('stu'), 'manutenzione'), { utenteEmail: mail('stu'), utenteNome: 'Mario', stato: 'Da risolvere' });
+  for (const u of ['stu2', 'ins', 'tevt', 'ass', 'seg', 'pre']) {
+    await assertFails(tutti(u, 'manutenzione'));
+    assert.equal(await proprie(u, 'manutenzione'), 0);
+  }
+  for (const u of ['dir', 'eco', 'man']) assert.equal((await tutti(u, 'manutenzione')).size, 1);
+  assert.equal(await proprie('stu', 'manutenzione'), 1);
+});
+
+test('orari occupati: seguono le prenotazioni e non si possono falsificare', async () => {
+  const occ = (id: string) => dati((db) => getDoc(doc(db, 'occupazione', id)));
+  const id = (await creaPrenotazioneAula(come('stu'), pren('stu')))!;
+  const pubblici = { aulaId: 'a1', aulaNome: 'A', sezione: null, data: '2027-01-11', fasce: ['08:00-09:00'], stato: 'In attesa' };
+  await assertFails(setDoc(doc(come('stu2'), 'occupazione', 'falsa'), pubblici));
+  await assertFails(updateDoc(doc(come('stu2'), 'occupazione', id), { stato: 'Rifiutata' }));
+  await assertFails(updateDoc(doc(come('stu'), 'occupazione', id), { stato: 'Rifiutata' }));
+  await assertFails(deleteDoc(doc(come('stu'), 'occupazione', id)));
+  await assertFails(deleteDoc(doc(come('stu'), 'prenotazioni', id)));
+  await assertFails(setDoc(doc(come('seg'), 'occupazione', id), { ...pubblici, utenteNome: 'Mario' }));
+  await assertFails(addDoc(collection(come('stu'), 'prenotazioni'), pren('stu', { data: '2027-02-01' })));
+  assert.equal(await decidiPrenotazione(come('seg'), { ...pren('stu'), id }, 'Approvata'), 'ok');
+  assert.equal((await occ(id)).data().stato, 'Approvata');
+  // Molte prenotazioni ripetute, cancellate insieme da chi le ha fatte.
+  const ids = [id];
+  for (let g = 1; g <= 18; g++) ids.push((await creaPrenotazioneAula(come('stu'), pren('stu', { data: `2027-03-${String(g).padStart(2, '0')}` })))!);
+  await assertSucceeds(eliminaPrenotazioni(come('stu'), ids, false));
+  assert.equal((await tutti('dir', 'prenotazioni')).size + (await tutti('stu2', 'occupazione')).size, 0);
+});
+
+test('blocchi e riallineamento degli orari occupati', async () => {
+  const blocchi = Array.from({ length: 28 }, (_, i) => pren('seg', { data: `2027-02-${String(i + 1).padStart(2, '0')}`, stato: 'Approvata', bloccoGestore: true }));
+  await assertFails(creaBlocchiAula(come('stu'), [pren('stu', { stato: 'Approvata', bloccoGestore: true })]));
+  await assertSucceeds(creaBlocchiAula(come('seg'), blocchi));
+  assert.equal(await creaPrenotazioneAula(come('stu'), pren('stu', { data: '2027-02-05' })), null);
+  assert.equal(await allineaOccupazione(come('seg'), '2027-01-01'), 0);
+  await dati(async (db) => {
+    await setDoc(doc(db, 'prenotazioni', 'vecchia'), pren('stu2', { stato: 'Approvata' }));
+    await setDoc(doc(db, 'occupazione', 'fantasma'), { aulaId: 'a1', data: '2027-01-12', fasce: ['08:00-09:00'], stato: 'Approvata' });
+  });
+  assert.equal(await allineaOccupazione(come('tevt'), '2027-01-01'), 2);
+  assert.equal(await creaPrenotazioneAula(come('stu'), pren('stu')), null);
+  assert.ok(await creaPrenotazioneAula(come('stu'), pren('stu', { data: '2027-01-12' })));
+  const tutteSeg = (await tutti('seg', 'prenotazioni')).docs.map((d: any) => d.id);
+  await assertSucceeds(eliminaPrenotazioni(come('seg'), tutteSeg, true));
+  assert.equal((await tutti('stu', 'occupazione')).size, 0);
 });
 
 test('approvazione: niente doppioni, niente autoapprovazione', async () => {

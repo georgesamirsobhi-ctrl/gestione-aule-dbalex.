@@ -82,14 +82,23 @@ export const PERMESSI_ELENCO_UTENTI: Record<string, (ruolo: any) => boolean> = {
   puoGestireUtenti, puoGestireBlocchi: puoGestireUtenti, puoVedereProfili, puoModificareProfili,
   puoEsportareUtentiPrenotazioni, puoConfermareInsegnanti, puoAssegnarePermessiRuoliPersonalizzati,
 };
-export const utentiVisibili = (utente: any): 'tutti' | 'insegnanti' | 'nessuno' => {
-  const ha = (chiave: string, perRuolo: (ruolo: any) => boolean) => {
+type Permessi = Record<string, (ruolo: any) => boolean>;
+const haUno = (utente: any, permessi: Permessi) =>
+  Object.entries(permessi).some(([chiave, perRuolo]) => {
     const scelta = utente?.permessiSovrascritti?.[chiave];
     return scelta === undefined || scelta === null ? perRuolo(utente?.role) : scelta === true;
-  };
-  if (Object.entries(PERMESSI_ELENCO_UTENTI).some(([chiave, perRuolo]) => ha(chiave, perRuolo))) return 'tutti';
-  return ha('puoGestireAulaStudio', puoGestireAulaStudio) ? 'insegnanti' : 'nessuno';
+  });
+export const utentiVisibili = (utente: any): 'tutti' | 'insegnanti' | 'nessuno' =>
+  haUno(utente, PERMESSI_ELENCO_UTENTI) ? 'tutti' : haUno(utente, { puoGestireAulaStudio }) ? 'insegnanti' : 'nessuno';
+
+// Chi legge nome ed email di chi prenota o segnala un guasto. Gli altri vedono solo le proprie voci e gli
+// orari occupati. Stesse condizioni di `leggePrenotazioni` e `leggeSegnalazioni` in firestore.rules.
+export const PERMESSI_DATI_PRENOTAZIONI: Permessi = {
+  puoApprovarePrenotazioni, puoGestireAule, puoEsportareUtentiPrenotazioni, puoEsportarePrenotazioniSegnalazioni, puoResettareDati,
 };
+export const PERMESSI_DATI_SEGNALAZIONI: Permessi = { puoGestireManutenzione, puoEsportarePrenotazioniSegnalazioni, puoResettareDati };
+export const vedeDatiPrenotazioni = (utente: any) => haUno(utente, PERMESSI_DATI_PRENOTAZIONI);
+export const vedeDatiSegnalazioni = (utente: any) => haUno(utente, PERMESSI_DATI_SEGNALAZIONI);
 
 // Configurazione righe della tabella permessi (Impostazioni Avanzate).
 // Ogni riga rappresenta un singolo permesso, raggruppato per categoria.

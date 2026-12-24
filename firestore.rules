@@ -106,6 +106,23 @@ service cloud.firestore {
                              'presideIpi', 'vicePresideIpi', 'presideAbm', 'oratorio'], 'puoGestireAule');
     }
 
+    // Chi legge nome ed email di chi prenota o segnala un guasto (come in src/utils/permessi.ts).
+    // Gli altri: solo le proprie voci, più gli orari occupati senza nomi ("occupazione").
+    function leggePrenotazioni() {
+      return approvatori() || strutturaStaff()
+        || permessoEffettivo(ruoliUfficio(), 'puoEsportareUtentiPrenotazioni')
+        || permessoEffettivo(['gestore', 'economo'], 'puoEsportarePrenotazioniSegnalazioni')
+        || permessoEffettivo(['gestore'], 'puoResettareDati');
+    }
+    function leggeSegnalazioni() {
+      return manutenzioneStaff()
+        || permessoEffettivo(['gestore', 'economo'], 'puoEsportarePrenotazioniSegnalazioni')
+        || permessoEffettivo(['gestore'], 'puoResettareDati');
+    }
+    function gestisceOccupazione() {
+      return approvatori() || strutturaStaff() || ruoloOPermesso(['gestore'], 'puoResettareDati');
+    }
+
     function classiStaff() {
       return ruoloOPermesso(['gestore', 'economo', 'segreteria', 'segreteriaSBase'], 'puoGestireClassi');
     }
@@ -271,14 +288,17 @@ service cloud.firestore {
     // ------------------------------------------------------------------
 
     match /prenotazioni/{id} {
-      allow read: if membro();
+      allow read: if membro() && leggePrenotazioni();
+      allow read: if membro() && resource.data.utenteEmail == request.auth.token.email;
 
       // Ognuno prenota a proprio nome. Nasce "In attesa", salvo:
       //  - Direttore/Economo (approvazione automatica, RUOLI_AUTO_APPROVAZIONE);
       //  - blocco aula creato da chi gestisce le aule.
       allow create: if membro()
         && request.resource.data.utenteEmail == request.auth.token.email
-        && (request.resource.data.stato == 'In attesa'
+        && ((request.resource.data.stato == 'In attesa'
+              // Insieme alla prenotazione va scritto l'orario occupato: senza, gli altri vedrebbero l'aula libera.
+              && (existsAfter(/databases/$(database)/documents/occupazione/$(id)) || gestisceOccupazione()))
             || ruoloOPermesso(['gestore', 'economo'], '_nessuno')
             || (request.resource.data.get('bloccoGestore', false) == true && strutturaStaff()));
 
@@ -287,11 +307,37 @@ service cloud.firestore {
 
       // Cancellare: il richiedente, chi approva, chi gestisce le aule (blocchi).
       allow delete: if membro() && (
-        resource.data.utenteEmail == request.auth.token.email
+        (resource.data.utenteEmail == request.auth.token.email
+          && !existsAfter(/databases/$(database)/documents/occupazione/$(id)))
         || approvatori()
         || strutturaStaff()
         || ruoloOPermesso(['gestore'], 'puoResettareDati')
       );
+    }
+
+    // Orari occupati, visibili a tutti: solo aula, giorno, ore e stato. Mai nomi, email o motivo.
+    match /occupazione/{id} {
+      function prenotazioneDopo() {
+        return getAfter(/databases/$(database)/documents/prenotazioni/$(id)).data;
+      }
+      function soloCampiPubblici() {
+        return request.resource.data.keys().hasOnly(['aulaId', 'aulaNome', 'sezione', 'data', 'fasce', 'stato']);
+      }
+      // Copia esatta della propria prenotazione, scritta nella stessa operazione.
+      function copiaDellaPropria() {
+        let p = prenotazioneDopo();
+        let o = request.resource.data;
+        return p.utenteEmail == request.auth.token.email
+          && o.aulaId == p.aulaId && o.aulaNome == p.aulaNome && o.sezione == p.get('sezione', null)
+          && o.data == p.data && o.fasce == p.fasce && o.stato == p.stato;
+      }
+      allow read: if membro();
+      allow create: if membro() && soloCampiPubblici() && (copiaDellaPropria() || gestisceOccupazione());
+      allow update: if soloCampiPubblici() && gestisceOccupazione();
+      allow delete: if gestisceOccupazione();
+      allow delete: if membro()
+        && get(/databases/$(database)/documents/prenotazioni/$(id)).data.utenteEmail == request.auth.token.email
+        && !existsAfter(/databases/$(database)/documents/prenotazioni/$(id));
     }
 
     // Segnaposto delle fasce: impedisce due prenotazioni nello stesso istante
@@ -311,7 +357,8 @@ service cloud.firestore {
     // ------------------------------------------------------------------
 
     match /manutenzione/{id} {
-      allow read: if membro();
+      allow read: if membro() && leggeSegnalazioni();
+      allow read: if membro() && resource.data.utenteEmail == request.auth.token.email;
       allow create: if membro()
         && request.resource.data.utenteEmail == request.auth.token.email
         && request.resource.data.stato == 'Da risolvere';
