@@ -3507,9 +3507,10 @@ export default function App() {
           HEADER (con nome cliccabile per profilo personale)
           ========================================================== */}
       <View style={styles.header}>
-        <View style={[styles.headerSideGroup, { justifyContent: isRTL ? 'flex-end' : 'flex-start' }]}>
+        {/* In arabo la direzione della pagina gira già la riga: qui non va invertita di nuovo. */}
+        <View style={[styles.headerSideGroup, { justifyContent: 'flex-start' }]}>
           <TouchableOpacity accessibilityRole="button" style={{ flexShrink: 1, minWidth: 0 }} onPress={() => setModalProfiloPersonale(true)} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-            <View style={{ alignItems: isRTL ? 'flex-end' : 'flex-start' }}>
+            <View style={{ alignItems: 'flex-start' }}>
               <Text
                 style={[styles.headerTitleCentered, { textAlign: isRTL ? 'right' : 'left' }]}
                 numberOfLines={1}
@@ -3537,7 +3538,7 @@ export default function App() {
             <Text style={[styles.appNameSmall, schermoStretto ? { fontSize: 12, marginTop: 3 } : { marginTop: 0 }]} numberOfLines={1}>{t('appName', lang)}</Text>
           )}
         </View>
-        <View style={[styles.headerSideGroup, { justifyContent: isRTL ? 'flex-start' : 'flex-end' }]}>
+        <View style={[styles.headerSideGroup, { justifyContent: 'flex-end' }]}>
           <View style={[styles.headerIconsRow, isRTL ? styles.headerIconsRowRTL : styles.headerIconsRowLTR]}>
             {/* MODIFICATO: tolto dalla barra principale SOLO sull'app
                 (Android/iOS) — la lingua resta cambiabile da Impostazioni →
