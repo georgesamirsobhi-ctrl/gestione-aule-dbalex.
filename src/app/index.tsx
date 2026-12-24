@@ -380,7 +380,12 @@ export default function App() {
   const isRTL = lang === 'ar';
 
   const insets = useSafeAreaInsets();
-  const { width: winWidth } = useWindowDimensions();
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  // Schermata di accesso ferma: scorre solo se il contenuto non ci sta davvero (es. tastiera aperta),
+  // altrimenti "Accedi" resterebbe nascosto. Sugli schermi bassi si stringe per starci tutta.
+  const [altezzeLogin, setAltezzeLogin] = useState({ spazio: 0, contenuto: 0 });
+  const loginNonCiSta = altezzeLogin.contenuto > altezzeLogin.spazio + 1;
+  const loginCompatto = winHeight < 760;
   // Telefono (app Android oppure sito su schermo stretto): menu in basso e testata compatta.
   const schermoStretto = Platform.OS === 'android' || winWidth < 700;
   const sitoSuTelefono = Platform.OS === 'web' && schermoStretto;
@@ -3177,15 +3182,20 @@ export default function App() {
           >
             <ScrollView
               style={{ flex: 1 }}
-              contentContainerStyle={styles.authCenter}
+              contentContainerStyle={[styles.authCenter, loginCompatto && { paddingTop: 8, paddingBottom: 12 }]}
+              scrollEnabled={loginNonCiSta}
+              bounces={false}
+              overScrollMode="never"
+              onLayout={(e) => { const spazio = e.nativeEvent.layout.height; setAltezzeLogin((v) => ({ ...v, spazio })); }}
+              onContentSizeChange={(_l, contenuto) => setAltezzeLogin((v) => ({ ...v, contenuto }))}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
             >
-              <View style={styles.authPannello}>
+              <View style={[styles.authPannello, loginCompatto && Platform.OS === 'web' && { padding: 14 }]}>
               {Platform.OS !== 'android' && (
-                <AppLogo style={Platform.OS === 'web' ? { width: 300, height: 104, alignSelf: 'center' } : { width: '82%', maxWidth: 300, aspectRatio: 300 / 104, alignSelf: 'center' }} />
+                <AppLogo style={Platform.OS === 'web' ? { width: loginCompatto ? 190 : 300, height: loginCompatto ? 66 : 104, alignSelf: 'center' } : { width: '82%', maxWidth: 300, aspectRatio: 300 / 104, alignSelf: 'center' }} />
               )}
-              <Text style={[styles.appName, Platform.OS === 'android' && { marginTop: 4 }]}>{t('appName', lang)}</Text>
+              <Text style={[styles.appName, Platform.OS === 'android' && { marginTop: 4 }, loginCompatto && { marginBottom: 10 }]}>{t('appName', lang)}</Text>
               {/* Solo sul sito: APK per Android e istruzioni per iPhone */}
               <RiquadroInstallaApp lang={lang as any} colors={colors as any} apkUrl={APK_DOWNLOAD_URL} />
               {blockedMessage ? <Text style={styles.blockedText}>{blockedMessage}</Text> : null}
@@ -3728,13 +3738,7 @@ export default function App() {
               colors={colors as any}
               emailUtente={user?.email}
               prenotazioni={prenotazioni}
-              aulePrenotabili={aule.filter((a) => {
-                const sez = sezioniLista.find((x) => x.nome === a.sezione);
-                return !!sez && puoVedereSezione(currentUserData, sez) && !isAulaSospesa(a);
-              })}
-              fasce={FASCE_ORARIE}
               nomeAula={(nome) => risolviNomeAula(nome, lang)}
-              onPrenota={(aula) => { setSezioneSelezionata(aula.sezione); setVistaAttiva('aule'); setAulaInPrenotazione(aula); }}
             />
             <View style={styles.cardGrid}>
               {sezioniLista
