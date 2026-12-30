@@ -1202,7 +1202,8 @@ export default function App() {
         richiestaInsegnante: null,
         profiloCompleto: true
       });
-      if (tipoUtenteScelto === 'studente') {
+      // Già compilati una volta: ora li corregge solo chi gestisce i profili.
+      if (tipoUtenteScelto === 'studente' && !currentUserData?.aulaStudioProfiloCompletato) {
         const { nome: nomeSep, cognome: cognomeSep } = separaNomeCognomeAulaStudio(userName);
         await salvaProfiloAulaStudio(db, user.uid, {
           tipoScuola: aulaStudioTipoScuolaScelto,
@@ -2892,13 +2893,25 @@ export default function App() {
       // Anno scolastico e classe si applicano solo se il Ruolo dell'utente è "Studente":
       // il Ruolo è l'unica fonte di verità, non è più modificabile da questo modale.
       const eStudente = utenteProfiloModifica.role === 'studente';
-      const aggiornamenti = {
+      const aggiornamenti: Record<string, any> = {
         nome: profiloModificaDati.nome || utenteProfiloModifica.nome,
         annoScolastico: eStudente ? profiloModificaDati.annoScolastico : null,
         classe: eStudente ? profiloModificaDati.classe : null,
         dataNascita: profiloModificaDati.dataNascita || null,
         dataScadenza: profiloModificaDati.dataScadenza || null
       };
+      if (eStudente && utenteProfiloModifica.aulaStudioProfiloCompletato) {
+        // Aula Studio usa la stessa classe del profilo; il numero si corregge solo qui.
+        const numero = (profiloModificaDati.numeroRegistro || '').trim();
+        if (!profiloModificaDati.classe || !numero) {
+          mostraAlert(t('attenzione', lang), t('aulaStudioCompilaDatiStudente', lang));
+          return;
+        }
+        const tipo = classiLista.find((c) => c.nome === profiloModificaDati.classe)?.tipo;
+        aggiornamenti.aulaStudioClasse = profiloModificaDati.classe;
+        aggiornamenti.aulaStudioNumeroRegistro = numero;
+        if (tipo) aggiornamenti.aulaStudioTipoScuola = tipo;
+      }
       await updateDoc(doc(db, 'users', utenteProfiloModifica.id), aggiornamenti);
       setUtenteProfiloModifica(null);
       mostraAlert('', t('profiloAggiornato', lang) || 'Profilo aggiornato con successo.');
@@ -3403,6 +3416,9 @@ export default function App() {
                   placeholderTextColor={colors.placeholder}
                   keyboardType="number-pad"
                 />
+                <Text style={[styles.infoTextSmall, { marginBottom: 12 }]}>
+                  {lang === 'ar' ? 'تأكد من الفصل والرقم: بعد الحفظ، السكرتارية فقط يمكنها تعديلهما.' : 'Controlla bene classe e numero: dopo il salvataggio li può cambiare solo la segreteria.'}
+                </Text>
               </>
             )}
 
@@ -6325,7 +6341,8 @@ export default function App() {
                                 setProfiloModificaDati({
                                   nome: u.nome || '',
                                   annoScolastico: u.annoScolastico || '',
-                                  classe: u.classe || '',
+                                  classe: u.classe || u.aulaStudioClasse || '',
+                                  numeroRegistro: String(u.aulaStudioNumeroRegistro ?? ''),
                                   dataNascita: u.dataNascita || '',
                                   dataScadenza: u.dataScadenza || ''
                                 });
@@ -6355,7 +6372,8 @@ export default function App() {
                               setProfiloModificaDati({
                                 nome: u.nome || '',
                                 annoScolastico: u.annoScolastico || '',
-                                classe: u.classe || '',
+                                classe: u.classe || u.aulaStudioClasse || '',
+                                numeroRegistro: String(u.aulaStudioNumeroRegistro ?? ''),
                                 dataNascita: u.dataNascita || '',
                                 dataScadenza: u.dataScadenza || ''
                               });
@@ -6962,6 +6980,12 @@ export default function App() {
                     <>
                       <Text style={styles.gestioneListMeta}><Text style={{ fontWeight: 'bold' }}>{t('annoScolastico', lang)}:</Text> {currentUserData.annoScolastico || '—'}</Text>
                       <Text style={styles.gestioneListMeta}><Text style={{ fontWeight: 'bold' }}>{t('classe', lang)}:</Text> {currentUserData.classe || '—'}</Text>
+                      {currentUserData.aulaStudioProfiloCompletato && (
+                        <>
+                          <Text style={styles.gestioneListMeta}><Text style={{ fontWeight: 'bold' }}>{t('aulaStudioNumeroInClasse', lang)}:</Text> {numArabo(String(currentUserData.aulaStudioNumeroRegistro ?? '—'), lang)}</Text>
+                          <Text style={styles.infoTextSmall}>{lang === 'ar' ? 'إذا كان الفصل أو الرقم غير صحيح، اطلب من السكرتارية تعديله.' : 'Se la classe o il numero sono sbagliati, chiedi alla segreteria.'}</Text>
+                        </>
+                      )}
                     </>
                   )}
                   <Text style={styles.gestioneListMeta}><Text style={{ fontWeight: 'bold' }}>{t('dataNascita', lang)}:</Text> {currentUserData.dataNascita || '—'}</Text>
@@ -7049,6 +7073,25 @@ export default function App() {
                       >
                         <Text style={styles.datePickerButtonText}>{profiloModificaDati.classe || t('classe', lang)}</Text>
                       </TouchableOpacity>
+                      {utenteProfiloModifica.aulaStudioProfiloCompletato && (
+                        <>
+                          <Text style={[styles.label, { marginTop: 8 }]}>{t('aulaStudioNumeroInClasse', lang)}</Text>
+                          <TextInput
+                            accessibilityLabel={t('aulaStudioNumeroInClasse', lang)}
+                            style={[styles.input, !canModificareProfili && { backgroundColor: colors.surfaceAlt }]}
+                            value={profiloModificaDati.numeroRegistro || ''}
+                            onChangeText={(text) => setProfiloModificaDati(prev => ({ ...prev, numeroRegistro: text }))}
+                            editable={canModificareProfili}
+                            keyboardType="numeric"
+                            placeholderTextColor={colors.placeholder}
+                          />
+                          <Text style={styles.infoTextSmall}>
+                            {lang === 'ar'
+                              ? 'الفصل والرقم يُستخدمان في قاعة الدراسة. النقاط الحمراء والحظر السابقة تبقى مرتبطة بالفصل والرقم القديمين.'
+                              : 'Classe e numero valgono anche in Aula Studio. Pallini e blocchi già dati restano legati alla classe e al numero di prima.'}
+                          </Text>
+                        </>
+                      )}
                     </>
                   )}
 

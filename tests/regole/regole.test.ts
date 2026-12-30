@@ -276,7 +276,7 @@ test('Aula Studio: i nomi li vedono solo l\'appello e chi ha prenotato', async (
     await assertFails(getDocs(collection(come(u), 'aulaStudioTurni')));
   }
   // Cambiarsi classe e numero nel profilo non apre le prenotazioni di un compagno.
-  await assertSucceeds(updateDoc(doc(come('stu'), 'users', 'stu'), { aulaStudioClasse: '2B', aulaStudioNumeroRegistro: '7' }));
+  await assertSucceeds(updateDoc(doc(come('stu'), 'users', 'stu'), { aulaStudioClasse: '2B', aulaStudioNumeroRegistro: '7', aulaStudioProfiloCompletato: true }));
   await assertFails(getDocs(query(collection(come('stu'), P), where('chiaveStudente', '==', '2B#7'))));
   for (const u of ['ins', 'ass', 'seg', 'dir']) {
     assert.equal((await getDocs(collection(come(u), P))).size, 3);
@@ -326,6 +326,24 @@ test('Aula Studio: chi gestisce rimette a posto i posti senza toccare le prenota
   assert.equal(await allineaPostiAulaStudio(come('seg'), '2026-01-01'), 0);
   assert.deepEqual((await getDocs(collection(come('stu'), 'aulaStudioPosti'))).docs.map((x) => x.id).sort(), ['senzaOra', 'vecchia']);
   assert.deepEqual((await dati((db) => getDoc(doc(db, 'aulaStudioPrenotazioni', 'vecchia')))).data(), una);
+});
+
+test('classe e numero: lo studente li scrive una volta sola, poi li corregge chi gestisce i profili', async () => {
+  const mio = (d: any) => updateDoc(doc(come('stu'), 'users', 'stu'), d);
+  await dati((db) => updateDoc(doc(db, 'users', 'stu'), { profiloCompleto: false, classe: null }));
+  // Prima volta: le due scritture della schermata "Completa il profilo".
+  await assertFails(mio({ aulaStudioClasse: '2B', aulaStudioNumeroRegistro: '7' })); // senza chiudere il profilo sarebbe ripetibile
+  await assertSucceeds(mio({ role: 'studente', annoScolastico: '2026-2027', dataNascita: '2010-01-01', classe: '2A', richiestaInsegnante: null, profiloCompleto: true }));
+  await assertSucceeds(mio({ aulaStudioTipoScuola: 'ipi', aulaStudioClasse: '2A', aulaStudioNumeroRegistro: '5', aulaStudioProfiloCompletato: true }));
+  // Poi basta, nemmeno riaprendo il profilo.
+  for (const d of [{ aulaStudioClasse: '2B' }, { aulaStudioNumeroRegistro: '7' }, { aulaStudioTipoScuola: 'medie' }, { classe: '2B' }, { profiloCompleto: false },
+    { aulaStudioProfiloCompletato: false }, { aulaStudioProfiloCompletato: false, aulaStudioClasse: '2B', aulaStudioNumeroRegistro: '7' }, { aulaStudioClasse: '2B', pushToken: 'x' }]) await assertFails(mio(d));
+  await assertFails(contaPalliniSemestre(come('stu'), '2B#7', 'S'));
+  assert.equal(await contaPalliniSemestre(come('stu'), '2A#5', 'S'), 1);
+  // Il resto del profilo si aggiorna come prima.
+  await assertSucceeds(mio({ pushToken: 't', emailVerified: true, 'notifichePrefs.x': false }));
+  for (const u of ['seg', 'dir', 'eco']) await assertSucceeds(updateDoc(doc(come(u), 'users', 'stu'), { classe: '2B', aulaStudioClasse: '2B', aulaStudioNumeroRegistro: '7', aulaStudioTipoScuola: 'ipi' }));
+  for (const u of ['stu2', 'ins', 'ass']) await assertFails(updateDoc(doc(come(u), 'users', 'stu'), { aulaStudioClasse: '2A' }));
 });
 
 test('Aula Studio: aumento e riduzione dei posti', async () => {

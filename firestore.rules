@@ -159,10 +159,22 @@ service cloud.firestore {
     // "Completa profilo", partendo da un profilo non ancora completo.
     // "Insegnante" NON si può scegliere da soli: si invia una richiesta
     // (richiestaInsegnante = 'in attesa') che Segreteria/Direttore confermano.
+    // Classe e numero: lo studente li scrive una volta sola, poi li corregge chi gestisce i profili.
+    // Da quelli dipende quali pallini e blocchi può leggere (vedi provvedimentoMio).
+    function classeNumeroSoloPrimaVolta(cambiati) {
+      return (!cambiati.hasAny(['aulaStudioTipoScuola', 'aulaStudioClasse', 'aulaStudioNumeroRegistro', 'aulaStudioProfiloCompletato'])
+              || (resource.data.get('aulaStudioProfiloCompletato', false) != true
+                  && request.resource.data.get('aulaStudioProfiloCompletato', false) == true))
+        && (!cambiati.hasAny(['classe', 'annoScolastico', 'profiloCompleto'])
+              || (resource.data.get('profiloCompleto', false) != true
+                  && request.resource.data.get('profiloCompleto', false) == true));
+    }
+
     function aggiornamentoSeStessoConsentito() {
       let cambiati = campiCambiati();
       return !cambiati.hasAny(['permessiSovrascritti', 'rolePersonalizzato', 'dataScadenza', 'creatoDaGestore',
                                'richiestaInsegnanteDecisaDa', 'richiestaInsegnanteDecisaIl'])
+        && classeNumeroSoloPrimaVolta(cambiati)
         && (!cambiati.hasAny(['bloccato']) || request.resource.data.bloccato == true)
         && (!cambiati.hasAny(['richiestaInsegnante'])
             || request.resource.data.richiestaInsegnante == null
