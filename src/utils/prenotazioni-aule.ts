@@ -31,7 +31,6 @@ export const COLLEZIONE_OCCUPAZIONE = 'occupazione';
 const occupazioneDa = (p: any) => ({
   aulaId: p.aulaId ?? null, aulaNome: p.aulaNome ?? null, sezione: p.sezione ?? null, data: p.data, fasce: p.fasce ?? [], stato: p.stato,
 });
-const uguali = (a: any, b: any) => (Object.keys(occupazioneDa(a)) as string[]).every((k) => JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null));
 
 /** Da 'HH:MM-HH:MM' ai minuti [inizio, fine]. null se il formato è diverso. */
 function minutiFascia(fascia: string): [number, number] | null {
@@ -148,21 +147,25 @@ export async function creaBlocchiAula(db: Firestore, blocchi: any[]): Promise<vo
  * Corregge gli orari occupati da oggi in poi se non corrispondono alle prenotazioni (es. un telefono con la
  * versione precedente). Lo fa l'app di chi gestisce, all'apertura. Le prenotazioni non vengono toccate.
  */
-export async function allineaOccupazione(db: Firestore, dal: string): Promise<number> {
+export const allineaOccupazione = (db: Firestore, dal: string) => allineaCopia(db, 'prenotazioni', COLLEZIONE_OCCUPAZIONE, dal, occupazioneDa);
+
+/** Rende la copia senza nomi uguale agli originali con data da `dal` in poi. Gli originali non vengono toccati. */
+export async function allineaCopia(db: Firestore, originali: string, copia: string, dal: string, estrai: (dati: any) => any): Promise<number> {
   const leggi = async (nome: string) =>
     new Map((await getDocsFromServer(query(collection(db, nome), where('data', '>=', dal)))).docs.map((d) => [d.id, d.data() as any]));
-  const [vere, occupate] = await Promise.all([leggi('prenotazioni'), leggi(COLLEZIONE_OCCUPAZIONE)]);
-  const daVedere = [...new Set([...vere.keys(), ...occupate.keys()])].filter((id) => {
+  const [vere, copie] = await Promise.all([leggi(originali), leggi(copia)]);
+  const uguali = (p: any, c: any) => Object.entries(estrai(p)).every(([k, v]) => JSON.stringify(v ?? null) === JSON.stringify(c[k] ?? null));
+  const daVedere = [...new Set([...vere.keys(), ...copie.keys()])].filter((id) => {
     const p = vere.get(id);
-    const o = occupate.get(id);
-    return !p || !o || !uguali(p, o);
+    const c = copie.get(id);
+    return !p || !c || !uguali(p, c);
   });
   for (const id of daVedere) {
     // Riletto in transazione: nel frattempo la prenotazione può essere cambiata.
     await runTransaction(db, async (tx) => {
-      const p = await tx.get(doc(db, 'prenotazioni', id));
-      const ref = doc(db, COLLEZIONE_OCCUPAZIONE, id);
-      if (p.exists()) tx.set(ref, occupazioneDa(p.data()));
+      const p = await tx.get(doc(db, originali, id));
+      const ref = doc(db, copia, id);
+      if (p.exists()) tx.set(ref, estrai(p.data()));
       else tx.delete(ref);
     });
   }

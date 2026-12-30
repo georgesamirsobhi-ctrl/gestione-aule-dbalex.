@@ -6,6 +6,8 @@
 export const COLLEZIONI_AULA_STUDIO = {
   CONFIG: 'aulaStudioConfig',
   PRENOTAZIONI: 'aulaStudioPrenotazioni',
+  /** Posti occupati e lista d'attesa, senza nomi: li leggono tutti. Stesso id della prenotazione. */
+  POSTI: 'aulaStudioPosti',
   SANZIONI: 'aulaStudioSanzioni',
   BLOCCHI: 'aulaStudioBlocchi',
   /** Contatori "posti confermati" per aula/giorno/fascia — vedi chiaveContatorePosti in aula-studio-data.ts. */

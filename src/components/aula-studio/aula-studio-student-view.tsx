@@ -22,7 +22,7 @@ import {
   useAulaStudioConfig,
   useAulaStudioMiePrenotazioni,
   useAulaStudioPrenotazioniAttive,
-  useAulaStudioPrenotazioniGiorno,
+  useAulaStudioPostiGiorno,
 } from './aula-studio-data';
 import {
   AULA_STUDIO_CONFIG_DEFAULT,
@@ -106,15 +106,15 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [giorniPrenotabili.join(','), aulaId]);
 
-  const { prenotazioni: prenotazioniGiorno } = useAulaStudioPrenotazioniGiorno(db, aulaId, dataSelezionata);
+  const postiGiorno = useAulaStudioPostiGiorno(db, aulaId, dataSelezionata);
   const { miePrenotazioni } = useAulaStudioMiePrenotazioni(db, user?.uid || null);
 
   const [fasceSelezionate, setFasceSelezionate] = useState<string[]>([]);
   const [inviando, setInviando] = useState(false);
 
   const contaPostiFascia = (fasciaStr: string) => {
-    const confermati = prenotazioniGiorno.filter((p) => p.fascia === fasciaStr && p.stato === 'Confermata').length;
-    const inAttesa = prenotazioniGiorno.filter((p) => p.fascia === fasciaStr && p.stato === 'In attesa').length;
+    const confermati = postiGiorno.filter((p) => p.fascia === fasciaStr && p.stato === 'Confermata').length;
+    const inAttesa = postiGiorno.filter((p) => p.fascia === fasciaStr && p.stato === 'In attesa').length;
     return { liberi: Math.max(0, configAula.posti - confermati), inAttesa };
   };
 
@@ -160,7 +160,7 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
   };
 
   const inviaPrenotazione = async () => {
-    if (!profiloAulaStudio || !dataSelezionata) return;
+    if (!user || !profiloAulaStudio || !dataSelezionata) return;
     if (fasceSelezionate.length === 0) {
       mostraAlert(t('attenzione', lang), t('aulaStudioSelezionaAlmenoUnaFascia', lang));
       return;
@@ -187,7 +187,7 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
 
     setInviando(true);
     try {
-      const conflitto = await trovaConflittoStessaFascia(db, chiave, dataSelezionata, fasceSelezionate);
+      const conflitto = await trovaConflittoStessaFascia(db, user.uid, dataSelezionata, fasceSelezionate);
       if (conflitto) {
         mostraAlert(t('attenzione', lang), t('aulaStudioConflittoAltraAula', lang, conflitto));
         setInviando(false);
@@ -251,7 +251,7 @@ export default function AulaStudioStudentView(props: AulaStudioSharedProps) {
       if (promosso) {
         await registraAttivita(
           TIPI_REGISTRO_AULA_STUDIO.PROMOZIONE_WAITLIST,
-          `${promosso.aulaNome} il ${promosso.data} fascia ${promosso.fascia} — ${promosso.nome} ${promosso.cognome} promosso/a da lista d'attesa`
+          `${promosso.aulaNome} il ${promosso.data} fascia ${promosso.fascia} — il primo in lista d'attesa ha ora il posto`
         );
         await avvisaPromossiAulaStudio([promosso]);
       }

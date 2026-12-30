@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, test } from 'node:test';
 
 import {
-  cancellaPrenotazioneAulaStudio, contaPalliniSemestre, creaPrenotazioneAulaStudio, ottieniBloccoAttivo, promuoviListaAttesaAula,
+  aggiungiManualmenteAulaStudio, allineaPostiAulaStudio, cancellaPrenotazioneAulaStudio, contaPalliniSemestre, creaPrenotazioneAulaStudio, ottieniBloccoAttivo, posizioneListaAttesa, promuoviListaAttesaAula, trovaConflittoStessaFascia,
 } from '../../src/components/aula-studio/aula-studio-data';
 import { allineaOccupazione, creaBlocchiAula, creaPrenotazioneAula, decidiPrenotazione, eliminaPrenotazioni } from '../../src/utils/prenotazioni-aule';
 
@@ -51,7 +51,7 @@ const pren = (u: string, extra = {}) => ({ aulaId: 'a1', aulaNome: 'A', data: '2
 const studente = (u: string, chiave: string) => ({ nome: u, cognome: '', numero: '1', classe: 'c', chiaveStudente: chiave, utenteUid: u, utenteEmail: mail(u) });
 
 test('un estraneo non legge i dati della scuola', async () => {
-  for (const c of ['occupazione', 'aulaStudioPrenotazioni']) {
+  for (const c of ['occupazione', 'aulaStudioPosti']) {
     await assertFails(getDocs(collection(come('estraneo'), c)));
     await assertFails(getDocs(collection(come('stu', false), c)));
     await assertFails(getDocs(collection(come('bloc'), c)));
@@ -262,6 +262,70 @@ test('Aula Studio: posti, lista d\'attesa e cancellazione', async () => {
   assert.equal(await cancellaPrenotazioneAulaStudio(come('stu2'), b.id), null);
   const cont = await dati((db) => getDoc(doc(db, 'aulaStudioContatori', 'as__2999-01-11__15:00-16:00')));
   assert.equal(cont.data().confermate, 0);
+});
+
+test('Aula Studio: i nomi li vedono solo l\'appello e chi ha prenotato', async () => {
+  const P = 'aulaStudioPrenotazioni';
+  const crea = (u: string) => creaPrenotazioneAulaStudio(come(u), 'as', 'AS', '2999-01-11', '15:00-16:00', studente(u, '2B#7') as any, 1);
+  const [a, b, c] = [await crea('stu'), await crea('stu2'), await crea('stu3')];
+  await dati((db) => setDoc(doc(db, 'aulaStudioTurni', 't1'), { insegnanteUid: 'ins', insegnanteNome: 'I', insegnanteEmail: 'i', stato: 'in attesa' }));
+  for (const u of ['stu', 'stu2', 'creato', 'man', 'bloc', 'estraneo']) {
+    await assertFails(getDocs(collection(come(u), P)));
+    await assertFails(getDocs(query(collection(come(u), P), where('aulaId', '==', 'as'), where('data', '==', '2999-01-11'))));
+    await assertFails(getDoc(doc(come(u), P, c.id)));
+    await assertFails(getDocs(collection(come(u), 'aulaStudioTurni')));
+  }
+  // Cambiarsi classe e numero nel profilo non apre le prenotazioni di un compagno.
+  await assertSucceeds(updateDoc(doc(come('stu'), 'users', 'stu'), { aulaStudioClasse: '2B', aulaStudioNumeroRegistro: '7' }));
+  await assertFails(getDocs(query(collection(come('stu'), P), where('chiaveStudente', '==', '2B#7'))));
+  for (const u of ['ins', 'ass', 'seg', 'dir']) {
+    assert.equal((await getDocs(collection(come(u), P))).size, 3);
+    await assertSucceeds(getDocs(collection(come(u), 'aulaStudioTurni')));
+  }
+  assert.equal((await getDocs(query(collection(come('stu'), P), where('utenteUid', '==', 'stu')))).size, 1);
+  assert.equal(await trovaConflittoStessaFascia(come('stu'), 'stu', '2999-01-11', ['15:00-16:00']), '15:00-16:00');
+  assert.equal(await trovaConflittoStessaFascia(come('stu'), 'stu', '2999-01-11', ['16:00-17:00']), null);
+
+  // Quello che leggono tutti non contiene nomi, e la posizione in lista resta giusta.
+  const posti = await getDocs(collection(come('creato'), 'aulaStudioPosti'));
+  assert.equal(posti.size, 3);
+  posti.forEach((x) => assert.deepEqual(Object.keys(x.data()).sort(), ['aulaId', 'data', 'fascia', 'stato', 'timestampCreazione']));
+  const p = { aulaId: 'as', data: '2999-01-11', fascia: '15:00-16:00' };
+  assert.deepEqual([await posizioneListaAttesa(come('stu2'), { ...p, id: b.id }), await posizioneListaAttesa(come('stu3'), { ...p, id: c.id })], [1, 2]);
+
+  // I posti non si falsificano, e non si prenota né si cancella senza aggiornarli.
+  const posto = (u: string, id: string) => doc(come(u), 'aulaStudioPosti', id);
+  await assertFails(deleteDoc(posto('stu2', a.id)));
+  await assertFails(updateDoc(posto('stu2', b.id), { stato: 'Confermata' }));
+  await assertFails(updateDoc(posto('stu2', b.id), { timestampCreazione: 1 }));
+  await assertFails(updateDoc(posto('stu2', b.id), { nome: 'x' }));
+  await assertFails(setDoc(posto('stu2', 'finto'), { ...p, stato: 'Confermata', timestampCreazione: 1 }));
+  await assertFails(deleteDoc(doc(come('stu2'), P, b.id)));
+  await assertFails(addDoc(collection(come('stu'), P), { ...p, ...studente('stu', 'z'), stato: 'In attesa', statoPresenza: 'Non verificato', prenotazioneManuale: false }));
+
+  // Chi cancella fa entrare il primo in lista senza sapere chi è.
+  const promossa = await cancellaPrenotazioneAulaStudio(come('stu'), a.id);
+  assert.deepEqual(promossa, { id: b.id, aulaNome: 'AS', data: '2999-01-11', fascia: '15:00-16:00' });
+  assert.equal((await getDoc(posto('stu', b.id))).data()!.stato, 'Confermata');
+  assert.equal((await getDoc(posto('stu', a.id))).exists(), false);
+  // L'insegnante all'appello può aggiungere e togliere.
+  const m = await aggiungiManualmenteAulaStudio(come('ins'), 'as', 'AS', '2999-01-11', '15:00-16:00', { ...studente('x', 'x'), utenteUid: null, utenteEmail: null } as any);
+  assert.ok((await getDoc(posto('stu', m))).exists());
+  assert.equal((await cancellaPrenotazioneAulaStudio(come('ins'), b.id))?.id, c.id);
+});
+
+test('Aula Studio: chi gestisce rimette a posto i posti senza toccare le prenotazioni', async () => {
+  const una = { aulaId: 'as', aulaNome: 'AS', data: '2999-01-11', fascia: '15:00-16:00', ...studente('stu', '2A#5'), stato: 'Confermata', timestampCreazione: 5 };
+  await dati(async (db) => {
+    await setDoc(doc(db, 'aulaStudioPrenotazioni', 'vecchia'), una);
+    await setDoc(doc(db, 'aulaStudioPrenotazioni', 'senzaOra'), (({ timestampCreazione, ...resto }) => resto)(una));
+    await setDoc(doc(db, 'aulaStudioPosti', 'orfano'), { aulaId: 'as', data: '2999-01-11', fascia: '15:00-16:00', stato: 'Confermata', timestampCreazione: 1 });
+  });
+  await assertFails(allineaPostiAulaStudio(come('stu'), '2026-01-01'));
+  assert.equal(await allineaPostiAulaStudio(come('ins'), '2026-01-01'), 3);
+  assert.equal(await allineaPostiAulaStudio(come('seg'), '2026-01-01'), 0);
+  assert.deepEqual((await getDocs(collection(come('stu'), 'aulaStudioPosti'))).docs.map((x) => x.id).sort(), ['senzaOra', 'vecchia']);
+  assert.deepEqual((await dati((db) => getDoc(doc(db, 'aulaStudioPrenotazioni', 'vecchia')))).data(), una);
 });
 
 test('Aula Studio: aumento e riduzione dei posti', async () => {

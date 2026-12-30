@@ -16,12 +16,14 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 
 import type { AulaStudioAula, ProfiloAulaStudioStudente, RichiestaTurno } from './aula-studio-types';
 import { useEffect, useState } from 'react';
 
 import { inviaAvviso } from '@/utils/invio-avvisi';
+import { allineaCopia } from '@/utils/prenotazioni-aule';
 
 import {
   AULA_STUDIO_CONFIG_DEFAULT,
@@ -246,7 +248,54 @@ function docToPrenotazione(d: any): PrenotazioneAulaStudio {
   return { id: d.id, ...d.data() } as PrenotazioneAulaStudio;
 }
 
-/** Tutte le prenotazioni di una data aula in un dato giorno, in tempo reale (usata da Studente per i posti live e da Responsabile per l'appello). */
+/** Un posto occupato o in lista d'attesa, senza dire di chi è (collection aulaStudioPosti). */
+export interface PostoAulaStudio {
+  id: string;
+  aulaId: string;
+  data: string;
+  fascia: string;
+  stato: 'Confermata' | 'In attesa';
+  timestampCreazione: number;
+}
+
+/** La parte di una prenotazione che possono leggere tutti: mai nome, classe, numero, email o account. */
+const postoDa = (p: any): Omit<PostoAulaStudio, 'id'> => ({
+  aulaId: p.aulaId, data: p.data, fascia: p.fascia, stato: p.stato, timestampCreazione: p.timestampCreazione ?? 0,
+});
+const rifPosto = (db: Firestore, id: string) => doc(db, COLLEZIONI_AULA_STUDIO.POSTI, id);
+
+/** Corregge i posti da oggi in poi se non corrispondono alle prenotazioni. Lo fa l'app di chi gestisce, all'apertura. */
+export const allineaPostiAulaStudio = (db: Firestore, dal: string) =>
+  allineaCopia(db, COLLEZIONI_AULA_STUDIO.PRENOTAZIONI, COLLEZIONI_AULA_STUDIO.POSTI, dal, postoDa);
+
+/** Posti occupati di un'aula in un giorno, in tempo reale e senza nomi: è quello che vede lo studente. */
+export function useAulaStudioPostiGiorno(db: Firestore, aulaId: string | null, dataIso: string | null): PostoAulaStudio[] {
+  const [posti, setPosti] = useState<PostoAulaStudio[]>([]);
+  useEffect(() => {
+    setPosti([]);
+    if (!aulaId || !dataIso) return;
+    return onSnapshot(
+      query(collection(db, COLLEZIONI_AULA_STUDIO.POSTI), where('aulaId', '==', aulaId), where('data', '==', dataIso)),
+      (snap) => setPosti(snap.docs.map((x) => ({ id: x.id, ...(x.data() as any) }))),
+      (e) => console.warn('Posti Aula Studio non letti:', e)
+    );
+  }, [db, aulaId, dataIso]);
+  return posti;
+}
+
+/** Lista d'attesa di una fascia, dal primo all'ultimo. Senza nomi. */
+async function listaAttesa(db: Firestore, p: { aulaId: string; data: string; fascia: string }): Promise<string[]> {
+  const snap = await getDocs(query(
+    collection(db, COLLEZIONI_AULA_STUDIO.POSTI),
+    where('aulaId', '==', p.aulaId), where('data', '==', p.data), where('fascia', '==', p.fascia), where('stato', '==', 'In attesa')
+  ));
+  return snap.docs
+    .map((x) => ({ id: x.id, ts: (x.data() as any).timestampCreazione ?? 0 }))
+    .sort((a, b) => a.ts - b.ts)
+    .map((x) => x.id);
+}
+
+/** Tutte le prenotazioni di una data aula in un dato giorno, con i nomi, in tempo reale. Solo per l'appello e l'esportazione. */
 export function useAulaStudioPrenotazioniGiorno(
   db: Firestore,
   aulaId: string | null,
@@ -384,7 +433,7 @@ export async function creaPrenotazioneAulaStudio(
     const contatoreSnap = await transaction.get(contatoreRef);
     const postiOccupati = contatoreSnap.exists() ? (contatoreSnap.data().confermate as number) || 0 : 0;
     const nuovoStato: 'Confermata' | 'In attesa' = postiOccupati < postiTotali ? 'Confermata' : 'In attesa';
-    transaction.set(prenRef, {
+    const prenotazione = {
       aulaId,
       aulaNome,
       data: dataIso,
@@ -395,7 +444,9 @@ export async function creaPrenotazioneAulaStudio(
       prenotazioneManuale: false,
       timestampCreazione: Date.now(),
       createdAt: new Date().toISOString(),
-    });
+    };
+    transaction.set(prenRef, prenotazione);
+    transaction.set(rifPosto(db, prenRef.id), postoDa(prenotazione));
     if (nuovoStato === 'Confermata') {
       transaction.set(contatoreRef, { confermate: postiOccupati + 1 }, { merge: true });
     }
@@ -413,7 +464,8 @@ export async function aggiungiManualmenteAulaStudio(
   fasciaStr: string,
   dati: DatiStudentePrenotazione
 ): Promise<string> {
-  const ref = await addDoc(collection(db, COLLEZIONI_AULA_STUDIO.PRENOTAZIONI), {
+  const ref = doc(collection(db, COLLEZIONI_AULA_STUDIO.PRENOTAZIONI));
+  const prenotazione = {
     aulaId,
     aulaNome,
     data: dataIso,
@@ -424,7 +476,11 @@ export async function aggiungiManualmenteAulaStudio(
     prenotazioneManuale: true,
     timestampCreazione: Date.now(),
     createdAt: new Date().toISOString(),
-  });
+  };
+  const gruppo = writeBatch(db);
+  gruppo.set(ref, prenotazione);
+  gruppo.set(rifPosto(db, ref.id), postoDa(prenotazione));
+  await gruppo.commit();
   return ref.id;
 }
 
@@ -434,18 +490,15 @@ export async function aggiungiManualmenteAulaStudio(
 
 export interface PrenotazionePromossa {
   id: string;
-  utenteUid: string | null;
-  nome: string;
-  cognome: string;
   aulaNome: string;
   data: string;
   fascia: string;
 }
 
 /**
- * Cancella una prenotazione. Se era "Confermata", promuove atomicamente il primo
- * studente in lista d'attesa per la stessa aula/data/fascia (se presente).
- * Ritorna i dati dello studente promosso (per inviare la notifica), o null.
+ * Cancella una prenotazione. Se era "Confermata", promuove atomicamente il primo in lista d'attesa per la
+ * stessa aula/data/fascia. Ritorna quale prenotazione è stata promossa (per l'avviso), o null. Non dice di
+ * chi è: anche uno studente cancella, e non deve leggere i dati degli altri. L'avviso lo compone il server.
  */
 export async function cancellaPrenotazioneAulaStudio(
   db: Firestore,
@@ -453,41 +506,20 @@ export async function cancellaPrenotazioneAulaStudio(
 ): Promise<PrenotazionePromossa | null> {
   const prenRef = doc(db, COLLEZIONI_AULA_STUDIO.PRENOTAZIONI, prenotazioneId);
 
-  // Pre-lettura FUORI dalla transazione (una Query non è mai leggibile dentro
-  // una transazione lato client): trova il primo candidato in lista d'attesa
-  // per la stessa aula/data/fascia. Viene poi ri-verificato con un get() sul
-  // suo DocumentReference dentro la transazione, quindi resta al sicuro da
-  // race condition (se nel frattempo è stato cancellato o già promosso da
-  // un'altra richiesta concorrente, la promozione viene semplicemente saltata).
-  const prenSnapFuori = await getDoc(prenRef);
-  if (!prenSnapFuori.exists()) return null;
-  const datiCancellata: any = prenSnapFuori.data();
-
-  let candidatoRef: ReturnType<typeof doc> | null = null;
-  let contatoreRef: ReturnType<typeof doc> | null = null;
+  // Lettura FUORI dalla transazione (una Query non è leggibile dentro, lato client). Il candidato viene
+  // riletto dentro: se nel frattempo si è ritirato o è già entrato, si passa al successivo.
+  const prima = await getDoc(prenRef);
+  if (!prima.exists()) return null;
+  const cancellata: any = prima.data();
+  const contatoreRef = doc(
+    db, COLLEZIONI_AULA_STUDIO.CONTATORI, chiaveContatorePosti(cancellata.aulaId, cancellata.data, cancellata.fascia)
+  );
   let postiTotali = AULA_STUDIO_CONFIG_DEFAULT.posti;
-  if (datiCancellata.stato === 'Confermata') {
-    contatoreRef = doc(
-      db,
-      COLLEZIONI_AULA_STUDIO.CONTATORI,
-      chiaveContatorePosti(datiCancellata.aulaId, datiCancellata.data, datiCancellata.fascia)
-    );
-    const configSnap = await getDoc(doc(db, COLLEZIONI_AULA_STUDIO.CONFIG, datiCancellata.aulaId));
+  let candidati: string[] = [];
+  if (cancellata.stato === 'Confermata') {
+    const configSnap = await getDoc(doc(db, COLLEZIONI_AULA_STUDIO.CONFIG, cancellata.aulaId));
     postiTotali = (configSnap.data() as any)?.posti ?? postiTotali;
-    const q = query(
-      collection(db, COLLEZIONI_AULA_STUDIO.PRENOTAZIONI),
-      where('aulaId', '==', datiCancellata.aulaId),
-      where('data', '==', datiCancellata.data),
-      where('fascia', '==', datiCancellata.fascia),
-      where('stato', '==', 'In attesa')
-    );
-    const snapAttesa = await getDocs(q);
-    if (!snapAttesa.empty) {
-      const candidati = snapAttesa.docs
-        .map((d) => ({ id: d.id, ref: d.ref, ...(d.data() as any) }))
-        .sort((a, b) => (a.timestampCreazione ?? 0) - (b.timestampCreazione ?? 0));
-      candidatoRef = candidati[0].ref;
-    }
+    candidati = (await listaAttesa(db, cancellata)).slice(0, 3);
   }
 
   return runTransaction(db, async (transaction) => {
@@ -495,43 +527,32 @@ export async function cancellaPrenotazioneAulaStudio(
     const prenSnap = await transaction.get(prenRef);
     if (!prenSnap.exists()) return null;
     const dati: any = prenSnap.data();
-
-    let candSnap: Awaited<ReturnType<typeof transaction.get>> | null = null;
-    if (dati.stato === 'Confermata' && candidatoRef) {
-      candSnap = await transaction.get(candidatoRef);
-    }
-    let confermateAttuali = 0;
-    if (dati.stato === 'Confermata' && contatoreRef) {
-      const contatoreSnap = await transaction.get(contatoreRef);
-      confermateAttuali = contatoreSnap.exists() ? (contatoreSnap.data().confermate as number) || 0 : 0;
-    }
+    const confermata = dati.stato === 'Confermata';
+    const contatoreSnap = confermata ? await transaction.get(contatoreRef) : null;
+    const confermateAttuali = contatoreSnap?.exists() ? (contatoreSnap.data().confermate as number) || 0 : 0;
     // Se i posti sono stati ridotti e i confermati sono ancora troppi, il posto liberato non si riassegna.
-    const promozioneValida =
-      !!(candSnap && candSnap.exists() && (candSnap.data() as any).stato === 'In attesa') &&
-      confermateAttuali > 0 && confermateAttuali <= postiTotali;
+    let promossa: { id: string; posto: any } | null = null;
+    if (confermata && confermateAttuali > 0 && confermateAttuali <= postiTotali) {
+      for (const id of candidati) {
+        const posto = await transaction.get(rifPosto(db, id));
+        if (posto.exists() && (posto.data() as any).stato === 'In attesa') {
+          promossa = { id, posto: posto.data() };
+          break;
+        }
+      }
+    }
 
     // --- Scritture ---
     transaction.delete(prenRef);
-    let promosso: any = null;
-    if (promozioneValida && candidatoRef && candSnap) {
-      promosso = { id: candSnap.id, ...(candSnap.data() as any) };
-      transaction.update(candidatoRef, { stato: 'Confermata' });
+    transaction.delete(rifPosto(db, prenotazioneId));
+    if (promossa) {
       // Conteggio "Confermata" invariato: una prenotazione esce, una entra.
-    } else if (dati.stato === 'Confermata' && contatoreRef) {
-      transaction.set(contatoreRef, { confermate: Math.max(0, confermateAttuali - 1) }, { merge: true });
+      transaction.update(doc(db, COLLEZIONI_AULA_STUDIO.PRENOTAZIONI, promossa.id), { stato: 'Confermata' });
+      transaction.update(rifPosto(db, promossa.id), { stato: 'Confermata' });
+      return { id: promossa.id, aulaNome: dati.aulaNome, data: dati.data, fascia: dati.fascia };
     }
-
-    return promosso
-      ? {
-          id: promosso.id,
-          utenteUid: promosso.utenteUid ?? null,
-          nome: promosso.nome,
-          cognome: promosso.cognome,
-          aulaNome: promosso.aulaNome,
-          data: promosso.data,
-          fascia: promosso.fascia,
-        }
-      : null;
+    if (confermata) transaction.set(contatoreRef, { confermate: Math.max(0, confermateAttuali - 1) }, { merge: true });
+    return null;
   });
 }
 
@@ -574,6 +595,7 @@ export async function promuoviListaAttesaAula(
         if (confermate >= postiTotali) return 'pieno';
         if (!candSnap.exists() || (candSnap.data() as any).stato !== 'In attesa') return 'saltato';
         tx.update(cand.ref, { stato: 'Confermata' });
+        tx.set(rifPosto(db, cand.id), postoDa({ ...(candSnap.data() as any), stato: 'Confermata' }));
         tx.set(contatoreRef, { confermate: confermate + 1 }, { merge: true });
         return 'promosso';
       });
@@ -581,9 +603,6 @@ export async function promuoviListaAttesaAula(
       if (esito === 'promosso') {
         promossi.push({
           id: cand.id,
-          utenteUid: cand.utenteUid ?? null,
-          nome: cand.nome,
-          cognome: cand.cognome,
           aulaNome: cand.aulaNome,
           data: cand.data,
           fascia: cand.fascia,
@@ -600,7 +619,7 @@ export async function promuoviListaAttesaAula(
  * indipendente dalla lingua di chi ha causato la promozione.
  */
 export async function avvisaPromossiAulaStudio(promossi: PrenotazionePromossa[]): Promise<void> {
-  await Promise.all(promossi.filter((p) => p.utenteUid).map((p) => inviaAvviso('promozione_aula_studio', p.id)));
+  await Promise.all(promossi.map((p) => inviaAvviso('promozione_aula_studio', p.id)));
 }
 
 /** Posizione (1 = il primo) di una prenotazione "In attesa" nella lista d'attesa della sua aula/giorno/fascia. */
@@ -608,19 +627,7 @@ export async function posizioneListaAttesa(
   db: Firestore,
   p: { id: string; aulaId: string; data: string; fascia: string }
 ): Promise<number | null> {
-  const snap = await getDocs(
-    query(
-      collection(db, COLLEZIONI_AULA_STUDIO.PRENOTAZIONI),
-      where('aulaId', '==', p.aulaId),
-      where('data', '==', p.data),
-      where('fascia', '==', p.fascia),
-      where('stato', '==', 'In attesa')
-    )
-  );
-  const ordinati = snap.docs
-    .map((d) => ({ id: d.id, ts: (d.data() as any).timestampCreazione ?? 0 }))
-    .sort((a, b) => a.ts - b.ts);
-  const indice = ordinati.findIndex((x) => x.id === p.id);
+  const indice = (await listaAttesa(db, p)).indexOf(p.id);
   return indice >= 0 ? indice + 1 : null;
 }
 
@@ -720,16 +727,16 @@ export function useAulaStudioBlocchi(db: Firestore): { blocchi: BloccoAulaStudio
   return { blocchi, caricamento };
 }
 
-/** Controlla, tra tutte le prenotazioni Aula Studio dello stesso studente in quel giorno, se una delle fasce richieste è già occupata (in un'aula qualsiasi). Evita la doppia prenotazione stessa fascia tra Medie e IPI. */
+/** Controlla se l'utente ha già una prenotazione Aula Studio in una delle fasce richieste di quel giorno, in un'aula qualsiasi. Evita la doppia prenotazione stessa fascia tra Medie e IPI. */
 export async function trovaConflittoStessaFascia(
   db: Firestore,
-  chiaveStudente: string,
+  uid: string,
   dataIso: string,
   fasceRichieste: string[]
 ): Promise<string | null> {
   const q = query(
     collection(db, COLLEZIONI_AULA_STUDIO.PRENOTAZIONI),
-    where('chiaveStudente', '==', chiaveStudente),
+    where('utenteUid', '==', uid),
     where('data', '==', dataIso)
   );
   const snap = await getDocs(q);

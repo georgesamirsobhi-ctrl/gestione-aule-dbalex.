@@ -446,7 +446,13 @@ service cloud.firestore {
         && resource.data.stato == 'In attesa'
         && request.resource.data.stato == 'Confermata'
         && resource.data.utenteUid != request.auth.uid
-        && getAfter(contatore(resource.data)).data.confermate <= postiAula(resource.data.aulaId);
+        && getAfter(contatore(resource.data)).data.confermate <= postiAula(resource.data.aulaId)
+        && getAfter(postoDi(request.resource.id)).data.stato == 'Confermata';
+    }
+
+    // Copia senza nomi della prenotazione, letta da tutti (aulaStudioPosti).
+    function postoDi(id) {
+      return /databases/$(database)/documents/aulaStudioPosti/$(id);
     }
 
     // Classe#numero dello studente collegato (come calcolaChiaveStudente nell'app).
@@ -461,14 +467,16 @@ service cloud.firestore {
     }
 
     match /aulaStudioPrenotazioni/{id} {
-      // Servono a tutti: controllo doppie prenotazioni, posti, lista d'attesa.
-      allow read: if membro();
+      // Con nome e classe: solo l'appello e l'account che ha prenotato. Gli altri leggono aulaStudioPosti.
+      // Mai per classe e numero: quelli ognuno se li può cambiare nel proprio profilo.
+      allow read: if appelloAulaStudio() || (membro() && resource.data.utenteUid == request.auth.uid);
 
       // Lo studente prenota solo a proprio nome; l'aggiunta manuale la fa l'appello.
       allow create: if membro() && (
         (request.resource.data.utenteUid == request.auth.uid
           && request.resource.data.prenotazioneManuale == false
           && request.resource.data.statoPresenza == 'Non verificato'
+          && existsAfter(postoDi(id))
           && (request.resource.data.stato == 'In attesa'
               || (request.resource.data.stato == 'Confermata' && postoOccupatoDavvero(request.resource.data))))
         || appelloAulaStudio()
@@ -477,7 +485,25 @@ service cloud.firestore {
       allow update: if appelloAulaStudio() || soloPromozioneWaitlist();
 
       allow delete: if appelloAulaStudio()
-        || (membro() && resource.data.utenteUid == request.auth.uid);
+        || (membro() && resource.data.utenteUid == request.auth.uid && !existsAfter(postoDi(id)));
+    }
+
+    // Posti occupati e lista d'attesa, visibili a tutti: mai nome, classe, numero, email o account.
+    // Chiunque scriva, il risultato deve essere la copia esatta della prenotazione: non si può falsificare.
+    match /aulaStudioPosti/{id} {
+      function originale() {
+        return /databases/$(database)/documents/aulaStudioPrenotazioni/$(id);
+      }
+      function copiaEsatta() {
+        let p = getAfter(originale()).data;
+        let o = request.resource.data;
+        return o.keys().hasOnly(['aulaId', 'data', 'fascia', 'stato', 'timestampCreazione'])
+          && o.aulaId == p.aulaId && o.data == p.data && o.fascia == p.fascia && o.stato == p.stato
+          && o.timestampCreazione == p.get('timestampCreazione', 0);
+      }
+      allow read: if membro();
+      allow create, update: if membro() && copiaEsatta();
+      allow delete: if membro() && !existsAfter(originale());
     }
 
     // Contatori posti: aggiornati nelle transazioni di prenotazione/cancellazione degli studenti,
@@ -497,7 +523,8 @@ service cloud.firestore {
     }
 
     match /aulaStudioTurni/{id} {
-      allow read: if membro();
+      // Nome ed email degli insegnanti: solo chi gestisce Aula Studio e gli insegnanti (vedono chi copre il turno).
+      allow read: if appelloAulaStudio();
 
       // L'insegnante chiede un turno a proprio nome; il responsabile può assegnarlo già confermato.
       allow create: if aulaStudioStaff()

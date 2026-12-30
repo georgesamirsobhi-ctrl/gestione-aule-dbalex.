@@ -30,6 +30,7 @@ import {
   aggiornaStatoPresenza,
   aggiungiManualmenteAulaStudio,
   aggiungiPallinoRosso,
+  allineaPostiAulaStudio,
   caricaStoricoAulaStudio,
   assegnaTurno,
   avvisaPromossiAulaStudio,
@@ -179,6 +180,11 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
   const { sanzioni } = useAulaStudioSanzioni(db);
   const { blocchi } = useAulaStudioBlocchi(db);
   const { turni } = useAulaStudioTurni(db);
+
+  // I posti senza nomi, che vedono gli studenti, devono corrispondere alle prenotazioni.
+  useEffect(() => {
+    allineaPostiAulaStudio(db, oggiIso()).catch((e) => console.warn('Posti Aula Studio non allineati:', e));
+  }, [db]);
 
   const semestreCorrente = calcolaSemestreCorrente(dataSelezionata, configAula.semestre1Inizio, configAula.semestre2Inizio);
 
@@ -434,9 +440,11 @@ export default function AulaStudioResponsabileView(props: AulaStudioSharedProps 
         // Il posto liberato va al primo in lista d'attesa: avvisarlo, come quando si ritira uno studente.
         const promosso = await cancellaPrenotazioneAulaStudio(db, p.id);
         if (promosso) {
+          const chi = prenotazioni.find((x) => x.id === promosso.id);
+          const nomePromosso = chi ? `${chi.nome} ${chi.cognome}` : "il primo in lista d'attesa";
           await registraAttivita(
             TIPI_REGISTRO_AULA_STUDIO.PROMOZIONE_WAITLIST,
-            `${promosso.aulaNome} il ${promosso.data} fascia ${promosso.fascia} — ${promosso.nome} ${promosso.cognome} promosso/a da lista d'attesa`
+            `${promosso.aulaNome} il ${promosso.data} fascia ${promosso.fascia} — ${nomePromosso} ha ora il posto (era in lista d'attesa)`
           );
           await avvisaPromossiAulaStudio([promosso]);
         }
